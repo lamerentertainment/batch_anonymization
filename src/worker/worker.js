@@ -2,9 +2,10 @@ import * as ort from 'onnxruntime-web';
 import { Gliner } from '../gliner/gliner.js';
 import { createTokenizer } from '../gliner/tokenizer.js';
 import { getStatus, models, readModelFile } from '../models/modelStore.js';
+import { splitIntoChunks, splitInHalves } from '../utils/textChunks.js';
 
 // Configuration
-const MAX_CHUNK_LENGTH = 2000;
+// Abschnittslänge: siehe src/utils/textChunks.js (1500 Zeichen, an Absatz-/Satz-/Wortgrenzen)
 const MAX_WIDTH = 12; // max_width aus gliner_config.json des Modells
 const MODEL = models.find(m => m.id === 'gliner-multi-pii');
 
@@ -175,17 +176,6 @@ async function initialize() {
 }
 
 /**
- * Split text into chunks
- */
-function splitTextIntoChunks(text, maxLength = MAX_CHUNK_LENGTH) {
-    const chunks = [];
-    for (let i = 0; i < text.length; i += maxLength) {
-        chunks.push(text.substring(i, i + maxLength));
-    }
-    return chunks;
-}
-
-/**
  * Deduplicate entities
  */
 function deduplicateEntities(entities) {
@@ -228,25 +218,59 @@ async function inferWithFallback(input) {
 }
 
 /**
- * Detect entities
+ * Lädt GLiNER auf dem aktuellen Backend neu. Nach einem Absturz der ONNX-Laufzeit
+ * (z. B. «memory access out of bounds») ist die Sitzung unbrauchbar.
  */
-async function detectEntities(text, labels, threshold) {
+async function reloadGliner() {
+    await releaseGliner(gliner);
+    gliner = null;
+    const weights = MODEL.files.find(f => f.name.endsWith('.onnx'));
+    gliner = await createGliner(currentBackend?.id ?? 'wasm', await readRequiredFile(weights.name), tokenizer);
+}
+
+/**
+ * Detect entities
+ * @param {(progress: { current: number, total: number }) => void} [onProgress]
+ * @returns {Promise<{ entities: Array, incomplete: { chunk: number, total: number, message: string } | null }>}
+ */
+async function detectEntities(text, labels, threshold, onProgress) {
     if (!isInitialized || !gliner) {
         throw new Error('GLiNER not initialized');
     }
 
     if (!text || text.trim().length === 0) {
-        return [];
+        return { entities: [], incomplete: null };
     }
 
     updateStatus('Processing...');
 
-    const chunks = splitTextIntoChunks(text);
+    // Kleine Abschnitte an Wort-/Satzgrenzen: schneller, mehr Funde, kein Speicherabsturz
+    const chunks = splitIntoChunks(text);
     const allEntities = [];
     let entityId = 1;
+    let incomplete = null;
 
-    for (const chunk of chunks) {
-        const results = await inferWithFallback({ text: chunk, labels, threshold });
+    for (const [index, chunk] of chunks.entries()) {
+        onProgress?.({ current: index + 1, total: chunks.length });
+        let results;
+        try {
+            results = await inferWithFallback({ text: chunk, labels, threshold });
+        } catch (err) {
+            // Neu laden und den Abschnitt in zwei Hälften nochmals versuchen
+            console.error(`[Worker] Abschnitt ${index + 1} fehlgeschlagen, neuer Versuch:`, err);
+            try {
+                await reloadGliner();
+                results = [];
+                for (const half of splitInHalves(chunk)) {
+                    results.push(...await gliner.inference({ text: half, labels, threshold }));
+                }
+            } catch (retryErr) {
+                console.error(`[Worker] Abschnitt ${index + 1} auch beim zweiten Versuch fehlgeschlagen:`, retryErr);
+                // Funde der vorherigen Abschnitte bleiben erhalten; vollständig ist die Erkennung nicht
+                incomplete = { chunk: index + 1, total: chunks.length, message: String(retryErr?.message ?? retryErr) };
+                break;
+            }
+        }
 
         const chunkEntities = results.map((ent) => ({
             id: entityId++,
@@ -258,8 +282,8 @@ async function detectEntities(text, labels, threshold) {
     }
 
     const uniqueEntities = deduplicateEntities(allEntities);
-    updateStatus('Done');
-    return uniqueEntities;
+    updateStatus(incomplete ? 'Incomplete' : 'Done');
+    return { entities: uniqueEntities, incomplete };
 }
 
 // Message handler
@@ -274,11 +298,15 @@ window.addEventListener('message', async (event) => {
         case 'DETECT':
             try {
                 const { text, labels, threshold } = payload;
-                const entities = await detectEntities(text, labels, threshold);
+                const progress = ({ current, total }) => window.parent.postMessage({
+                    type: 'PROGRESS', id, current, total,
+                }, '*');
+                const { entities, incomplete } = await detectEntities(text, labels, threshold, progress);
                 window.parent.postMessage({
                     type: 'RESULT',
                     id: id,
                     payload: entities,
+                    incomplete,
                     backend: currentBackend,
                 }, '*');
             } catch (error) {

@@ -9,6 +9,8 @@ class IframeAnonymizer {
         this.timeout = 300000; // 5 minutes timeout
         // Worauf GLiNER zuletzt gerechnet hat: { id: 'webgpu'|'wasm', label, fallbackReason }
         this.backend = null;
+        // Letzte Erkennung abgebrochen: { chunk, total, message }, sonst null
+        this.incomplete = null;
     }
 
     /**
@@ -16,10 +18,14 @@ class IframeAnonymizer {
      * @param {string} text - Text to analyze
      * @param {string[]} labels - Entity labels to detect
      * @param {number} threshold - Detection threshold
-     * @param {number|null} timeout - Optional override timeout in ms
-     * @returns {Promise<Array>} - Detected entities
+     * @param {number|null} timeout - Höchstdauer ohne Lebenszeichen des Workers in ms (jeder
+     *   gemeldete Abschnitt beginnt sie neu), damit lange Dokumente nicht abgebrochen werden
+     * @param {{ onProgress?: (p: { current: number, total: number }) => void }} [options]
+     * @returns {Promise<Array>} - Detected entities; `this.incomplete` sagt, ob die Erkennung
+     *   vorzeitig abbrach (Funde bis dahin sind enthalten)
      */
-    async detectEntities(text, labels, threshold, timeout = null) {
+    async detectEntities(text, labels, threshold, timeout = null, { onProgress } = {}) {
+        this.incomplete = null;
         console.log('[IframeAnonymizer] Starting detection...');
         const effectiveTimeout = timeout || this.timeout;
         
@@ -34,8 +40,10 @@ class IframeAnonymizer {
 
             document.body.appendChild(iframe);
 
+            let timer = null;
             const cleanup = () => {
                 console.log('[IframeAnonymizer] Cleaning up iframe');
+                clearTimeout(timer);
                 window.removeEventListener('message', handleMessage);
                 if (document.body.contains(iframe)) {
                     document.body.removeChild(iframe);
@@ -64,9 +72,13 @@ class IframeAnonymizer {
                         id: Date.now(),
                         payload: cleanPayload
                     }, '*');
+                } else if (type === 'PROGRESS') {
+                    armTimeout();
+                    onProgress?.({ current: event.data.current, total: event.data.total });
                 } else if (type === 'RESULT') {
                     // Das Backend kann während der Rechnung gewechselt haben (WebGPU → Prozessor)
                     this.backend = event.data.backend ?? this.backend;
+                    this.incomplete = event.data.incomplete ?? null;
                     console.log('[IframeAnonymizer] Got RESULT');
                     cleanup();
                     resolve(payload);
@@ -102,14 +114,18 @@ class IframeAnonymizer {
                 }, 3000);
             }, { once: true });
 
-            // Timeout safety
-            setTimeout(() => {
-                if (document.body.contains(iframe)) {
-                    console.error('[IframeAnonymizer] Operation TIMED OUT after', effectiveTimeout, 'ms');
-                    cleanup();
-                    reject(new Error(`Operation timed out after ${Math.floor(effectiveTimeout / 60000)} minutes - check console for details`));
-                }
-            }, effectiveTimeout);
+            // Timeout safety: läuft ab dem letzten Lebenszeichen des Workers
+            function armTimeout() {
+                clearTimeout(timer);
+                timer = setTimeout(() => {
+                    if (document.body.contains(iframe)) {
+                        console.error('[IframeAnonymizer] Operation TIMED OUT after', effectiveTimeout, 'ms');
+                        cleanup();
+                        reject(new Error(`Operation timed out after ${Math.floor(effectiveTimeout / 60000)} minutes - check console for details`));
+                    }
+                }, effectiveTimeout);
+            }
+            armTimeout();
 
             // Handle iframe load error
             iframe.onerror = (e) => {

@@ -455,6 +455,7 @@
                     <div class="flex items-center gap-3 mb-2">
                         <span class="loading loading-spinner loading-sm text-warning"></span>
                         <span class="font-medium">{{ currentProcessingFile }}</span>
+                        <span v-if="detectProgressText" class="text-xs text-base-content/60 tabular-nums ml-auto" aria-live="polite">{{ detectProgressText }}</span>
                     </div>
                     <div class="w-full bg-base-300 rounded-full h-2">
                         <div
@@ -497,6 +498,7 @@
                                 <p class="text-xs text-base-content/60">
                                     <template v-if="file.status === 'completed'">
                                         {{ file.entitiesFound }} Entitäten gefunden
+                                        <span v-if="file.warning" class="block text-warning font-medium">{{ file.warning }}</span>
                                     </template>
                                     <template v-else-if="file.status === 'error'">
                                         {{ file.error }}
@@ -729,6 +731,7 @@
                     <div v-if="testPreviewLoading && !testPreviewAdjusting" class="flex-1 flex items-center justify-center">
                         <span class="loading loading-spinner loading-lg text-primary"></span>
                         <span class="ml-3 text-base-content/60">Anonymisiere Text...</span>
+                        <span v-if="detectProgressText" class="ml-2 text-sm text-base-content/50 tabular-nums" aria-live="polite">{{ detectProgressText }}</span>
                     </div>
 
                     <!-- Error -->
@@ -778,6 +781,10 @@
 
                     <!-- Result -->
                     <template v-else>
+                        <div v-if="testPreviewResult?.incompleteWarning" role="alert" class="alert alert-warning mb-4 text-sm shrink-0">
+                            <ExclamationCircleIcon class="w-6 h-6 shrink-0" />
+                            <span>{{ testPreviewResult.incompleteWarning }}</span>
+                        </div>
                         <!-- Statistics -->
                         <div class="mb-3 p-3 bg-base-200 rounded-lg flex flex-wrap gap-4 text-sm shrink-0">
                             <span><strong class="text-primary">{{ testPreviewResult.entities.length }}</strong> Entitäten gefunden</span>
@@ -1370,6 +1377,7 @@
                     <div v-if="testPreviewLoading && !testPreviewAdjusting" class="flex items-center justify-center py-12">
                         <span class="loading loading-spinner loading-lg text-primary"></span>
                         <span class="ml-3 text-base-content/60">Anonymisiere Text...</span>
+                        <span v-if="detectProgressText" class="ml-2 text-sm text-base-content/50 tabular-nums" aria-live="polite">{{ detectProgressText }}</span>
                     </div>
 
                     <!-- Error State -->
@@ -1380,6 +1388,10 @@
 
                     <!-- Result -->
                     <div v-else-if="testPreviewResult">
+                        <div v-if="testPreviewResult?.incompleteWarning" role="alert" class="alert alert-warning mb-4 text-sm shrink-0">
+                            <ExclamationCircleIcon class="w-6 h-6 shrink-0" />
+                            <span>{{ testPreviewResult.incompleteWarning }}</span>
+                        </div>
                         <!-- Statistics -->
                         <div class="mb-4 p-3 bg-base-200 rounded-lg flex flex-wrap gap-4 text-sm">
                             <!-- 1. Total Entities -->
@@ -1887,6 +1899,7 @@ export default {
             testPreviewLoading: false,
             testPreviewResult: null,
             testPreviewError: null,
+            detectProgress: null, // { current, total }: Abschnitt der laufenden Erkennung
             testPreviewDetectedEntities: null, // Cache for detected entities
             testPreviewCachedParams: {        // Cache key parameters
                 file: null,
@@ -2026,6 +2039,10 @@ export default {
             return this.inputFiles.length > 0 &&
                    this.selectedLabels.length > 0 &&
                    !this.isProcessing;
+        },
+        detectProgressText() {
+            const p = this.detectProgress;
+            return p && p.total > 1 ? `Abschnitt ${p.current} von ${p.total}` : '';
         },
         processingProgress() {
             if (this.inputFiles.length === 0) return 0;
@@ -2808,17 +2825,25 @@ export default {
 
             // Detect entities (use pre-detected if available, otherwise detect)
             let entities = [];
+            let incomplete = null; // Erkennung vorzeitig abgebrochen: { chunk, total, message }
             if (preDetectedEntities) {
                 // Deep copy to avoid mutating the cache
                 entities = JSON.parse(JSON.stringify(preDetectedEntities));
             } else {
-                entities = await iframeAnonymizer.detectEntities(
-                    processingText,
-                    this.selectedLabels,
-                    this.threshold,
-                    this.viewMode === 'single' ? 600000 : 300000 // 10 min for single, 5 min for batch
-                );
+                this.detectProgress = null;
+                try {
+                    entities = await iframeAnonymizer.detectEntities(
+                        processingText,
+                        this.selectedLabels,
+                        this.threshold,
+                        this.viewMode === 'single' ? 600000 : 300000, // ohne Lebenszeichen: 10 min single, 5 min batch
+                        { onProgress: p => { this.detectProgress = p; } }
+                    );
+                } finally {
+                    this.detectProgress = null;
+                }
                 this.computeBackend = iframeAnonymizer.backend;
+                incomplete = iframeAnonymizer.incomplete;
             }
 
             // Add manual entities
@@ -2907,6 +2932,7 @@ export default {
                 entities,
                 sessionFilteredEntities,
                 exclusionList,
+                incomplete,
                 fullTextLength: fullText.length
             };
         },
@@ -2946,6 +2972,7 @@ export default {
                     status: 'pending',
                     content: null,
                     entitiesFound: 0,
+                    warning: null,
                     error: null
                 });
             });
@@ -2961,6 +2988,7 @@ export default {
                     
                     outputFile.content = result.anonymizedText;
                     outputFile.entitiesFound = result.entities.length;
+                    outputFile.warning = result.incomplete ? this.incompleteMessage(result.incomplete) : null;
                     outputFile.status = 'completed';
                 } catch (error) {
                     console.error(`Error processing ${outputFile.inputFile.name}:`, error);
@@ -3094,7 +3122,8 @@ export default {
                     totalWords: result.fullTextLength > 0 ? Math.round((result.fullTextLength / result.originalText.length) * (result.originalText.split(/\s+/).length)) : 0, 
                     exclusionListCount: result.exclusionList.length,
                     excludedEntitiesCount: excludedEntitiesCount,
-                    skippedShortEntitiesCount: skippedShortEntitiesCount
+                    skippedShortEntitiesCount: skippedShortEntitiesCount,
+                    incompleteWarning: result.incomplete ? this.incompleteMessage(result.incomplete) : null
                 };
 
                 // Restore scroll position
@@ -3643,6 +3672,10 @@ export default {
             });
         },
 
+        incompleteMessage({ chunk, total }) {
+            return `Unvollständig: Die Erkennung ist bei Abschnitt ${chunk} von ${total} abgestürzt. `
+                + `Was erst ab dort vorkommt, wurde nicht erkannt und ist nicht anonymisiert. Bitte die Seite neu laden und erneut versuchen.`;
+        },
         runSingleAnonymization() {
             if (!this.testPreviewFile) return;
             this.testAnonymization(this.testPreviewFile, true);
