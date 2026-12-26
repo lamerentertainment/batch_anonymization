@@ -518,7 +518,7 @@
                             <button
                                 v-if="file.status === 'completed'"
                                 @click="copyToClipboard(file.content, 'out-' + index)"
-                                class="btn btn-ghost btn-sm btn-square"
+                                class="btn btn-ghost btn-sm gap-1"
                                 :title="clipboardState('out-' + index) === 'copied' ? 'Kopiert'
                                     : clipboardState('out-' + index) === 'failed' ? 'Zwischenablage nicht verfügbar'
                                     : 'In die Zwischenablage kopieren'"
@@ -526,6 +526,7 @@
                                 <ClipboardDocumentCheckIcon v-if="clipboardState('out-' + index) === 'copied'" class="w-5 h-5 text-success" />
                                 <ExclamationCircleIcon v-else-if="clipboardState('out-' + index) === 'failed'" class="w-5 h-5 text-error" />
                                 <DocumentDuplicateIcon v-else class="w-5 h-5" />
+                                {{ clipboardState('out-' + index) === 'copied' ? 'Kopiert' : 'Text kopieren' }}
                             </button>
 
                             <!-- Download Button -->
@@ -600,19 +601,8 @@
                     </label>
                 </div>
 
-                <!-- Copy + Download Button(s) -->
+                <!-- Download Button(s) -->
                 <div class="flex items-center gap-1 shrink-0">
-                    <button
-                        @click="copyToClipboard(testPreviewResult?.anonymizedText, 'single')"
-                        class="btn btn-sm btn-ghost gap-1"
-                        :disabled="!testPreviewResult"
-                        :title="clipboardState('single') === 'failed' ? 'Zwischenablage nicht verfügbar' : 'Anonymisierten Text in die Zwischenablage kopieren'"
-                    >
-                        <ClipboardDocumentCheckIcon v-if="clipboardState('single') === 'copied'" class="w-4 h-4 text-success" />
-                        <ExclamationCircleIcon v-else-if="clipboardState('single') === 'failed'" class="w-4 h-4 text-error" />
-                        <DocumentDuplicateIcon v-else class="w-4 h-4" />
-                        <span class="hidden sm:inline">{{ clipboardState('single') === 'copied' ? 'Kopiert' : clipboardState('single') === 'failed' ? 'Fehlgeschlagen' : 'Kopieren' }}</span>
-                    </button>
                     <button
                         v-if="testPreviewResult && isDocxFile"
                         @click="downloadWordResult"
@@ -804,6 +794,19 @@
                                 <p v-for="message in wordExportMessages" :key="message">{{ message }}</p>
                             </div>
                         </div>
+                        <!-- Copy Button -->
+                        <button
+                            @click="copyToClipboard(testPreviewResult.anonymizedText, 'single')"
+                            class="btn btn-sm btn-primary gap-2 mb-3 self-start shrink-0"
+                            aria-live="polite"
+                        >
+                            <ClipboardDocumentCheckIcon v-if="clipboardState('single') === 'copied'" class="w-4 h-4" />
+                            <ExclamationCircleIcon v-else-if="clipboardState('single') === 'failed'" class="w-4 h-4" />
+                            <DocumentDuplicateIcon v-else class="w-4 h-4" />
+                            {{ clipboardState('single') === 'copied' ? 'In die Zwischenablage kopiert'
+                                : clipboardState('single') === 'failed' ? 'Zwischenablage nicht verfügbar'
+                                : 'Anonymisierten Text in die Zwischenablage kopieren' }}
+                        </button>
                         <!-- Statistics -->
                         <div class="mb-3 p-3 bg-base-200 rounded-lg flex flex-wrap gap-4 text-sm shrink-0">
                             <span><strong class="text-primary">{{ testPreviewResult.entities.length }}</strong> Entitäten gefunden</span>
