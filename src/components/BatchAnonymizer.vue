@@ -57,6 +57,24 @@
             <button class="btn btn-xs btn-ghost" @click="computeNoticeDismissed = true">Ausblenden</button>
         </div>
 
+        <!-- Hinweis auf die Word-Ausgabe, nur solange noch keine Datei gewählt ist -->
+        <div v-if="showWordNotice" role="note" class="bg-primary/10 border-b border-primary/20 text-base-content px-6 py-3 text-sm flex items-start gap-3">
+            <DocumentCheckIcon class="w-6 h-6 shrink-0 text-primary" />
+            <div class="flex-1">
+                <p>
+                    <strong>Neu: Word rein, anonymisierte Word raus.</strong>
+                    Aufbau und Formatierung bleiben erhalten, auch Tabellen, Kopfzeilen und Fussnoten werden anonymisiert.
+                    <template v-if="viewMode === 'single'">Word-Datei (.docx) hochladen, «Anonymisieren» klicken, Ergebnis prüfen und mit dem Knopf «Word» herunterladen.</template>
+                    <template v-else>Word-Dateien (.docx) hinzufügen und bei «Word-Dateien ausgeben als» die Auswahl «Word (Originalformat)» belassen.</template>
+                </p>
+                <p class="text-xs text-base-content/70 mt-1">
+                    Kommentare und Dokumenteigenschaften werden entfernt, verfolgte Änderungen angenommen. Bilder (Logos, Unterschriften, Scans) werden nicht anonymisiert.
+                    Anonymisiertes PDF gewünscht? Die fertige Word-Datei in Word als PDF exportieren.
+                </p>
+            </div>
+            <button class="btn btn-xs btn-ghost" @click="dismissWordNotice">Ausblenden</button>
+        </div>
+
         <!-- Main Content: 3 Columns (Batch Mode) -->
         <main v-if="viewMode === 'batch'" class="flex-1 flex overflow-hidden">
             <!-- LEFT: File Input -->
@@ -1913,6 +1931,7 @@ export default {
             modelStatus: 'idle', // 'idle', 'missing', 'ready', 'error'
             computeBackend: null, // { id: 'webgpu'|'wasm', label, fallbackReason } aus dem GLiNER-iframe
             computeNoticeDismissed: false,
+            wordNoticeDismissed: localStorage.getItem('anonymizer_word_notice_dismissed') === '1',
             modelError: null,
 
             // Processing state
@@ -2056,6 +2075,10 @@ export default {
         // True when the preview result is active (either in modal or single-file mode)
         isPreviewActive() {
             return (this.showTestModal || this.viewMode === 'single') && !!this.testPreviewResult;
+        },
+        showWordNotice() {
+            const hasFile = this.viewMode === 'single' ? !!this.testPreviewFile : this.inputFiles.length > 0;
+            return !this.wordNoticeDismissed && !hasFile;
         },
         // True when the current single-file is a Word document
         isDocxFile() {
@@ -3062,6 +3085,12 @@ export default {
                 ? new Blob([file.wordData], { type: DOCX_MIME })
                 : new Blob([file.content], { type: 'text/plain;charset=utf-8' });
             this.saveBlob(blob, file.outputName);
+        },
+        dismissWordNotice() {
+            this.wordNoticeDismissed = true;
+            try {
+                localStorage.setItem('anonymizer_word_notice_dismissed', '1');
+            } catch { /* ohne Speicher erscheint der Hinweis beim nächsten Mal wieder */ }
         },
         saveBlob(blob, fileName) {
             const url = URL.createObjectURL(blob);
