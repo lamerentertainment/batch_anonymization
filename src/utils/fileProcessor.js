@@ -6,6 +6,7 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import mammoth from 'mammoth';
 import TurndownService from 'turndown';
+import { assertReadableWord } from './wordDocument.js';
 
 // PDF.js-Worker von der eigenen Website (scripts/copy-vendor.js), nie von einem CDN.
 // Die Versionsnummer im Pfad verhindert, dass ein gespeicherter Worker zu einer anderen
@@ -105,6 +106,7 @@ async function extractTextFromPdf(file) {
  */
 async function extractTextFromDocx(file, options = {}) {
     const arrayBuffer = await file.arrayBuffer();
+    assertReadableWord(arrayBuffer);
 
     if (options.convertWordToMarkdown) {
         const result = await mammoth.convertToHtml({ arrayBuffer });
@@ -185,6 +187,15 @@ export function getFileNameWithoutExtension(filename) {
     const parts = filename.split('.');
     parts.pop();
     return parts.join('.');
+}
+
+/**
+ * Word-Datei nach Namen? («.doc» ist nur lesbar, wenn dahinter eine .docx steckt)
+ * @param {string} filename
+ * @returns {boolean}
+ */
+export function isWordFilename(filename) {
+    return ['.docx', '.doc'].includes(getFileExtension(filename));
 }
 
 /**

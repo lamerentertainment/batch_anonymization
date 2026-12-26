@@ -63,6 +63,7 @@ Nutzt modernste **GLiNER (Generalist Model for Information Extraction)** Technol
 
 ### 4. Datei-Handling
 - **Unterstützte Formate**: `.txt`, `.pdf`, `.docx` (Word).
+- **Word-Ausgabe im Originalformat**: Word-Dateien kommen als `.docx` mit gleichem Aufbau und gleicher Formatierung zurück ([`src/utils/wordDocument.js`](src/utils/wordDocument.js)). Anonymisiert werden auch Tabellen, Kopf- und Fusszeilen, Fussnoten, Textfelder und Alternativtexte. Kommentare, Dokumenteigenschaften und angehängte Daten werden entfernt, verfolgte Änderungen angenommen, verräterische Links aufgelöst. Bilder und eingebettete Objekte werden nicht anonymisiert; die App weist darauf hin. Altes `.doc` zuerst als `.docx` speichern.
 - **Markdown-Export**: Konvertiert Word-Dokumente in Markdown, um Formatierungen (Fett, Listen) bei gleichzeitiger Textbasiertheit beizubehalten.
 - **Dateinamen-Anonymisierung**: Option zur automatischen Generierung neutraler Dateinamen (`anon-text-########`).
 
@@ -71,7 +72,7 @@ Nutzt modernste **GLiNER (Generalist Model for Information Extraction)** Technol
 ```bash
 npm install
 npm run dev       # Entwicklungsserver (ohne Torwächter)
-npm test          # Torwächter-Regeln, CSP, Modellkatalog, Text aus TXT/PDF/DOCX
+npm test          # Torwächter-Regeln, CSP, Modellkatalog, Text aus TXT/PDF/DOCX, Ersetzung, Word-Ausgabe
 npm run test:gliner   # Erkennung gegen tests/fixtures/gliner-reference.json (braucht das Modell lokal)
 npm run build && npm run preview   # mit Torwächter, wie in Produktion
 ```

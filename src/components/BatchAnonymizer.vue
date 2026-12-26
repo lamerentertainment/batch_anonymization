@@ -204,16 +204,18 @@
                             >
                             <span class="text-base-content text-xs font-semibold">gerichtsübliche Anonymisierung (A.________) vornehmen</span>
                         </label>
-                        <label class="flex select-none items-center p-0 cursor-pointer justify-start gap-2">
-                            <input
-                                type="checkbox"
-                                v-model="convertWordToMarkdown"
-                                class="checkbox checkbox-xs checkbox-primary"
-                            >
-                            <span class="text-base-content text-xs font-semibold">importierte Word-Dateien (.docx) als Markdown-Dateien ausgeben</span>
+                        <label class="flex select-none items-center p-0 justify-start gap-2">
+                            <span class="text-base-content text-xs font-semibold whitespace-nowrap">Word-Dateien ausgeben als</span>
+                            <select v-model="wordOutputFormat" class="select select-xs flex-1" :disabled="isProcessing">
+                                <option value="docx">Word (Originalformat)</option>
+                                <option value="md">Markdown</option>
+                                <option value="txt">Text</option>
+                            </select>
                         </label>
-                        <p class="text-[10px] leading-tight text-base-content/50 ml-5 mt-1">
-                            Behält Formatierung (Fett, Listen, etc.) bei.
+                        <p class="text-[10px] leading-tight text-base-content/50 mt-1">
+                            <template v-if="wordOutputFormat === 'docx'">Aufbau und Formatierung bleiben. Kommentare und Dokumenteigenschaften werden entfernt, verfolgte Änderungen angenommen. Bilder werden nicht anonymisiert.</template>
+                            <template v-else-if="wordOutputFormat === 'md'">Behält einfache Formatierung (Fett, Listen, etc.) bei.</template>
+                            <template v-else>Reiner Text ohne Formatierung.</template>
                         </p>
                     </div>
                 </div>
@@ -591,7 +593,7 @@
                 </div>
 
                 <!-- DOCX → MD -->
-                <div class="tooltip tooltip-bottom shrink-0" data-tip="Word-Dateien (.docx) als Markdown ausgeben – behält Formatierung (Fett, Listen, etc.) bei">
+                <div class="tooltip tooltip-bottom shrink-0" data-tip="Vorschau und Textausgabe von Word-Dateien als Markdown – behält Formatierung (Fett, Listen, etc.) bei">
                     <label class="flex items-center gap-2 cursor-pointer">
                         <input type="checkbox" v-model="convertWordToMarkdown" class="toggle toggle-xs toggle-primary">
                         <span class="text-xs font-semibold text-base-content/70">DOCX → MD</span>
@@ -610,6 +612,16 @@
                         <ExclamationCircleIcon v-else-if="clipboardState('single') === 'failed'" class="w-4 h-4 text-error" />
                         <DocumentDuplicateIcon v-else class="w-4 h-4" />
                         <span class="hidden sm:inline">{{ clipboardState('single') === 'copied' ? 'Kopiert' : clipboardState('single') === 'failed' ? 'Fehlgeschlagen' : 'Kopieren' }}</span>
+                    </button>
+                    <button
+                        v-if="testPreviewResult && isDocxFile"
+                        @click="downloadWordResult"
+                        class="btn btn-sm btn-primary gap-1"
+                        :disabled="wordExportRunning"
+                        title="Als Word-Datei im Originalformat herunterladen. Kommentare und Dokumenteigenschaften werden entfernt, verfolgte Änderungen angenommen."
+                    >
+                        <span v-if="wordExportRunning" class="loading loading-spinner loading-xs"></span>
+                        <ArrowDownTrayIcon v-else class="w-4 h-4" /> Word
                     </button>
                     <template v-if="testPreviewResult && (isDocxFile || isMdFile)">
                         <button @click="downloadSingleResult('txt')" class="btn btn-sm btn-ghost gap-1" title="Als TXT herunterladen">
@@ -784,6 +796,13 @@
                         <div v-if="testPreviewResult?.incompleteWarning" role="alert" class="alert alert-warning mb-4 text-sm shrink-0">
                             <ExclamationCircleIcon class="w-6 h-6 shrink-0" />
                             <span>{{ testPreviewResult.incompleteWarning }}</span>
+                        </div>
+                        <div v-if="wordExportMessages.length > 0" role="alert" class="alert alert-warning mb-4 text-sm shrink-0">
+                            <ExclamationCircleIcon class="w-6 h-6 shrink-0" />
+                            <div>
+                                <p class="font-semibold">Hinweise zur Word-Datei</p>
+                                <p v-for="message in wordExportMessages" :key="message">{{ message }}</p>
+                            </div>
                         </div>
                         <!-- Statistics -->
                         <div class="mb-3 p-3 bg-base-200 rounded-lg flex flex-wrap gap-4 text-sm shrink-0">
@@ -1392,6 +1411,13 @@
                             <ExclamationCircleIcon class="w-6 h-6 shrink-0" />
                             <span>{{ testPreviewResult.incompleteWarning }}</span>
                         </div>
+                        <div v-if="wordExportMessages.length > 0" role="alert" class="alert alert-warning mb-4 text-sm shrink-0">
+                            <ExclamationCircleIcon class="w-6 h-6 shrink-0" />
+                            <div>
+                                <p class="font-semibold">Hinweise zur Word-Datei</p>
+                                <p v-for="message in wordExportMessages" :key="message">{{ message }}</p>
+                            </div>
+                        </div>
                         <!-- Statistics -->
                         <div class="mb-4 p-3 bg-base-200 rounded-lg flex flex-wrap gap-4 text-sm">
                             <!-- 1. Total Entities -->
@@ -1816,8 +1842,10 @@ import {
     DocumentDuplicateIcon
 } from '@heroicons/vue/24/outline';
 
+import { markRaw } from 'vue';
 import JSZip from 'jszip';
-import { processFile, validateFile, getFileNameWithoutExtension, SUPPORTED_EXTENSIONS } from '../utils/fileProcessor.js';
+import { processFile, validateFile, getFileNameWithoutExtension, isWordFilename, SUPPORTED_EXTENSIONS } from '../utils/fileProcessor.js';
+import { anonymizeWord, DOCX_MIME, extractWordText } from '../utils/wordDocument.js';
 import anonymizerService, { AVAILABLE_LABELS, DEFAULT_SELECTED_LABELS } from '../utils/anonymizer.js';
 import iframeAnonymizer from '../utils/iframeAnonymizer.js';
 import { formatBytes, getStatus, models as catalogModels, modelSize } from '../models/modelStore.js';
@@ -1927,7 +1955,10 @@ export default {
             isHoveringTooltip: false,
 
             // Anonymization options
-            convertWordToMarkdown: true,
+            convertWordToMarkdown: true, // Einzelansicht: Vorschau und Textausgabe
+            wordOutputFormat: 'docx',    // Batch: 'docx' | 'md' | 'txt'
+            wordExportRunning: false,
+            wordExportMessages: [],
             courtStyle: false,
             anonymizeFilenames: true,
             sessionRemovedEntities: [],
@@ -2026,8 +2057,11 @@ export default {
         // True when the current single-file is a Word document
         isDocxFile() {
             if (!this.testPreviewFile) return false;
-            const name = this.testPreviewFile.name.toLowerCase();
-            return name.endsWith('.docx') || name.endsWith('.doc');
+            return isWordFilename(this.testPreviewFile.name);
+        },
+        // Text aus Word-Dateien als Markdown (statt reiner Text)?
+        wordTextAsMarkdown() {
+            return this.viewMode === 'single' ? this.convertWordToMarkdown : this.wordOutputFormat !== 'txt';
         },
         // True when the current single-file is a Markdown document
         isMdFile() {
@@ -2802,7 +2836,7 @@ export default {
             } = options;
 
             // Extract text from file
-            const result = await processFile(file, { convertWordToMarkdown: this.convertWordToMarkdown });
+            const result = await processFile(file, { convertWordToMarkdown: this.wordTextAsMarkdown });
             if (!result.success) {
                 throw new Error(result.error);
             }
@@ -2831,9 +2865,15 @@ export default {
                 entities = JSON.parse(JSON.stringify(preDetectedEntities));
             } else {
                 this.detectProgress = null;
+                // Für die Word-Ausgabe muss die Erkennung auch Kopfzeilen, Fussnoten usw. sehen
+                const wordOutput = isWordFilename(file.name) && !truncateLimit
+                    && (this.viewMode === 'single' || this.wordOutputFormat === 'docx');
+                const detectionText = wordOutput
+                    ? await extractWordText(await file.arrayBuffer())
+                    : processingText;
                 try {
                     entities = await iframeAnonymizer.detectEntities(
-                        processingText,
+                        detectionText,
                         this.selectedLabels,
                         this.threshold,
                         this.viewMode === 'single' ? 600000 : 300000, // ohne Lebenszeichen: 10 min single, 5 min batch
@@ -2931,6 +2971,7 @@ export default {
                 displayAnonymizedHtml,
                 entities,
                 sessionFilteredEntities,
+                anonymizerOptions,
                 exclusionList,
                 incomplete,
                 fullTextLength: fullText.length
@@ -2955,10 +2996,9 @@ export default {
             // Initialize output file entries
             this.inputFiles.forEach(file => {
                 const baseName = getFileNameWithoutExtension(file.relativePath || file.name);
-                const isDocx = file.name.toLowerCase().endsWith('.docx') || file.name.toLowerCase().endsWith('.doc');
                 const isMd = file.name.toLowerCase().endsWith('.md');
                 // Preserve folder structure in output name
-                const ext = (isMd || (isDocx && this.convertWordToMarkdown)) ? '.md' : '.txt';
+                const ext = isWordFilename(file.name) ? `.${this.wordOutputFormat}` : isMd ? '.md' : '.txt';
                 let outputName = baseName + ext;
                 
                 if (this.anonymizeFilenames) {
@@ -2971,6 +3011,7 @@ export default {
                     outputName: outputName,
                     status: 'pending',
                     content: null,
+                    wordData: null, // Uint8Array bei Word-Ausgabe; content ist dann der Text zum Kopieren
                     entitiesFound: 0,
                     warning: null,
                     error: null
@@ -2986,9 +3027,16 @@ export default {
                 try {
                     const result = await this.anonymizeFile(outputFile.inputFile, { includeHtml: false });
                     
+                    const warnings = result.incomplete ? [this.incompleteMessage(result.incomplete)] : [];
+                    if (outputFile.outputName.endsWith('.docx')) {
+                        const word = await anonymizeWord(await outputFile.inputFile.arrayBuffer(),
+                            result.sessionFilteredEntities, result.anonymizerOptions);
+                        outputFile.wordData = markRaw(word.data);
+                        warnings.push(...word.warnings);
+                    }
                     outputFile.content = result.anonymizedText;
                     outputFile.entitiesFound = result.entities.length;
-                    outputFile.warning = result.incomplete ? this.incompleteMessage(result.incomplete) : null;
+                    outputFile.warning = warnings.join(' ') || null;
                     outputFile.status = 'completed';
                 } catch (error) {
                     console.error(`Error processing ${outputFile.inputFile.name}:`, error);
@@ -3007,13 +3055,41 @@ export default {
         downloadFile(file) {
             if (!file.content) return;
 
-            const blob = new Blob([file.content], { type: 'text/plain;charset=utf-8' });
+            const blob = file.wordData
+                ? new Blob([file.wordData], { type: DOCX_MIME })
+                : new Blob([file.content], { type: 'text/plain;charset=utf-8' });
+            this.saveBlob(blob, file.outputName);
+        },
+        saveBlob(blob, fileName) {
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = file.outputName;
+            a.download = fileName;
             a.click();
             URL.revokeObjectURL(url);
+        },
+        /** Word-Datei der aktuellen Vorschau im Originalformat, mit allen Korrekturen des Nutzers */
+        async downloadWordResult() {
+            const file = this.testPreviewFile;
+            const result = this.testPreviewResult;
+            if (!file || !result || this.wordExportRunning) return;
+
+            this.wordExportRunning = true;
+            this.wordExportMessages = [];
+            try {
+                const word = await anonymizeWord(await file.arrayBuffer(), result.wordEntities, result.anonymizerOptions);
+                if (this.testPreviewFile !== file) return;
+                const fileName = this.anonymizeFilenames
+                    ? `anon-text-${Math.floor(10000000 + Math.random() * 90000000)}.docx`
+                    : `${getFileNameWithoutExtension(file.name)}_anonymized.docx`;
+                this.saveBlob(new Blob([word.data], { type: DOCX_MIME }), fileName);
+                this.wordExportMessages = word.warnings;
+            } catch (error) {
+                console.error('Word-Ausgabe fehlgeschlagen:', error);
+                this.wordExportMessages = [`Die Word-Datei konnte nicht erstellt werden: ${error.message}`];
+            } finally {
+                this.wordExportRunning = false;
+            }
         },
         async downloadAllAsZip() {
             const completedFiles = this.outputFiles.filter(f => f.status === 'completed');
@@ -3021,7 +3097,7 @@ export default {
 
             const zip = new JSZip();
             completedFiles.forEach(file => {
-                zip.file(file.outputName, file.content);
+                zip.file(file.outputName, file.wordData ?? file.content);
             });
 
             const blob = await zip.generateAsync({ type: 'blob' });
@@ -3039,6 +3115,7 @@ export default {
             this.isFullTest = full;
             this.testPreviewLoading = true;
             this.testPreviewError = null;
+            this.wordExportMessages = [];
             
             // Save scroll position before we start if we're adjusting
             let savedPreviewScroll = 0;
@@ -3068,6 +3145,7 @@ export default {
                                  this.testPreviewCachedParams.file === file &&
                                  this.testPreviewCachedParams.threshold === this.threshold &&
                                  this.testPreviewCachedParams.isFullTest === full &&
+                                 this.testPreviewCachedParams.wordOutputFormat === this.wordOutputFormat &&
                                  JSON.stringify(this.testPreviewCachedParams.labels) === JSON.stringify(this.selectedLabels);
 
                 const result = await this.anonymizeFile(file, { 
@@ -3084,7 +3162,8 @@ export default {
                         file: file,
                         threshold: this.threshold,
                         labels: [...this.selectedLabels],
-                        isFullTest: full
+                        isFullTest: full,
+                        wordOutputFormat: this.wordOutputFormat
                     };
                 }
 
@@ -3118,6 +3197,8 @@ export default {
                     anonymizedHtml: result.anonymizedHtml,
                     displayAnonymizedHtml: result.displayAnonymizedHtml,
                     entities: result.entities,
+                    wordEntities: result.sessionFilteredEntities,
+                    anonymizerOptions: result.anonymizerOptions,
                     wordCount: result.originalText.split(/\s+/).length,
                     totalWords: result.fullTextLength > 0 ? Math.round((result.fullTextLength / result.originalText.length) * (result.originalText.split(/\s+/).length)) : 0, 
                     exclusionListCount: result.exclusionList.length,
@@ -3156,11 +3237,16 @@ export default {
         downloadTestResult() {
             if (!this.testPreviewResult || !this.testPreviewResult.anonymizedText) return;
 
+            // Die Kurzvorschau umfasst nur den Anfang des Textes und bleibt deshalb Text
+            if (this.isFullTest && this.isDocxFile && this.wordOutputFormat === 'docx') {
+                this.downloadWordResult();
+                return;
+            }
+
             const originalName = this.testPreviewFile?.name || 'text';
             const baseName = getFileNameWithoutExtension(originalName);
-            const isDocx = originalName.toLowerCase().endsWith('.docx') || originalName.toLowerCase().endsWith('.doc');
             const isMd = originalName.toLowerCase().endsWith('.md');
-            const ext = (isMd || (isDocx && this.convertWordToMarkdown)) ? '.md' : '.txt';
+            const ext = (isMd || (this.isDocxFile && this.wordTextAsMarkdown)) ? '.md' : '.txt';
             let fileName = `${baseName}_preview_anonymized${ext}`;
 
             if (this.anonymizeFilenames) {
@@ -3656,6 +3742,7 @@ export default {
             this.testPreviewResult = null;
             this.testPreviewError = null;
             this.singleFileRawText = null;
+            this.wordExportMessages = [];
             this.testPreviewDetectedEntities = null;
             this.testPreviewCachedParams = { file: null, threshold: 0, labels: [] };
             this.manualEntities = [];

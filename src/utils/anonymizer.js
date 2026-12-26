@@ -4,6 +4,15 @@
  */
 
 
+import { TrackedText } from './trackedText.js';
+
+// Wortgrenzen für alle Buchstaben. «\b» kennt nur a–z: «Özdemir» und «André» wurden damit nie ersetzt.
+const WORD = '[\\p{L}\\p{M}\\p{N}_]';
+const WORD_START = `(?<!${WORD})`;
+const WORD_END = `(?!${WORD})`;
+const HAS_WORD_CHAR = /[\p{L}\p{N}]/u;
+const WORD_AT_BOTH_ENDS = /^[\p{L}\p{N}_](?:.*[\p{L}\p{M}\p{N}_])?$/su;
+
 /**
  * Available entity labels for detection
  */
@@ -96,8 +105,17 @@ class AnonymizerService {
      * @returns {string} - Anonymized text
      */
     anonymizeText(text, entities, options = {}) {
+        return this.anonymizeTracked(text, entities, options).text;
+    }
+
+    /**
+     * Wie anonymizeText, dazu die Stelle jeder Ersetzung im Original und was dort stand.
+     * @returns {{ text: string, edits: Array<{ start: number, end: number, text: string }>,
+     *             replaced: Array<{ text: string, type: string }> }}
+     */
+    anonymizeTracked(text, entities, options = {}) {
         if (!entities || entities.length === 0) {
-            return text;
+            return { text, edits: [], replaced: [] };
         }
 
         // Default options
@@ -114,8 +132,42 @@ class AnonymizerService {
         // Normalize exclusion list to lowercase for case-insensitive comparison
         const normalizedExclusionList = exclusionList.map(word => word.toLowerCase());
 
-        let anonymized = text;
+        const tracked = new TrackedText(text);
+        const replaced = [];
         const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+        /** Ersetzt jedes Vorkommen der Wortfolge als Ganzes. */
+        const replaceWhole = (words, replacement, type) => {
+            const joined = words.map(escapeRegex).join('[\\s,;-]+');
+            tracked.replace(new RegExp(WORD_START + joined + WORD_END, 'giu'), match => {
+                replaced.push({ text: match[0], type });
+                return [{ from: 0, to: match[0].length, text: replacement }];
+            });
+        };
+
+        /**
+         * Ersetzt jedes Vorkommen der Wortfolge Wort für Wort. replaceWord(i) liefert den Ersatz,
+         * null (Wort bleibt stehen) oder '' (Wort und Trennzeichen davor fallen weg).
+         */
+        const replaceWords = (words, replaceWord, type) => {
+            const joined = words.map(w => `(${escapeRegex(w)})`).join('([\\s,;-]+)');
+            tracked.replace(new RegExp(WORD_START + joined + WORD_END, 'giu'), match => {
+                const pieces = [];
+                let pos = 0;
+                for (let i = 0; i < words.length; i++) {
+                    const separator = i > 0 ? match[2 * i].length : 0;
+                    const from = pos + separator;
+                    const to = from + match[2 * i + 1].length;
+                    const replacement = replaceWord(i);
+                    if (replacement !== null) {
+                        pieces.push({ from: replacement === '' ? pos : from, to, text: replacement });
+                    }
+                    pos = to;
+                }
+                if (pieces.length > 0) replaced.push({ text: match[0], type });
+                return pieces;
+            });
+        };
         const letters = 'abcdefghijklmnopqrstuvwxyz';
 
         const isExcluded = (word) => {
@@ -195,7 +247,7 @@ class AnonymizerService {
         }
 
         entities.forEach(entity => {
-            if (!entity.name) return;
+            if (!entity.name || !HAS_WORD_CHAR.test(entity.name)) return;
 
             // Split entity name into words, excluding punctuation like commas
             const words = entity.name.split(/[\s,;-]+/).filter(w => w && w.trim().length > 0);
@@ -208,15 +260,7 @@ class AnonymizerService {
                     customPlaceholder = `[${entity.id}_${entity.type}_custom_${customPlaceholder}]`;
                 }
 
-                if (words.length > 1) {
-                    const fullJoined = words.map(w => escapeRegex(w)).join('([\\s,;-]+)');
-                    const fullPattern = new RegExp(`\\b${fullJoined}\\b`, 'gi');
-
-                    anonymized = anonymized.replace(fullPattern, customPlaceholder);
-                } else if (words.length === 1) {
-                    const singleWordPattern = new RegExp(`\\b${escapeRegex(words[0])}\\b`, 'gi');
-                    anonymized = anonymized.replace(singleWordPattern, customPlaceholder);
-                }
+                replaceWhole(words, customPlaceholder, entity.type);
                 return;
             }
 
@@ -253,41 +297,19 @@ class AnonymizerService {
                 }
 
                 if (words.length > 1) {
-                    const fullJoined = words.map(w => escapeRegex(w)).join('([\\s,;-]+)');
-                    const fullPattern = new RegExp(`\\b${fullJoined}\\b`, 'gi');
-
-                    anonymized = anonymized.replace(fullPattern, (match, ...args) => {
-                        let courtReplaced = false;
-                        let outputs = [];
-
-                        for (let i = 0; i < words.length; i++) {
-                            const w = words[i];
-                            if (!entity.isManual && isExcluded(w)) {
-                                outputs.push(testPreviewMode ? `[[excl:${w}]]` : w);
-                            } else {
-                                if (!courtReplaced) {
-                                    outputs.push(courtReplacement);
-                                    courtReplaced = true;
-                                } else {
-                                    outputs.push("");
-                                }
-                            }
+                    // Das erste nicht ausgenommene Wort trägt den Platzhalter, die übrigen fallen weg
+                    const carrier = words.findIndex(w => entity.isManual || !isExcluded(w));
+                    replaceWords(words, i => {
+                        if (!entity.isManual && isExcluded(words[i])) {
+                            return testPreviewMode ? `[[excl:${words[i]}]]` : null;
                         }
-
-                        let result = outputs[0] || "";
-                        for (let i = 1; i < words.length; i++) {
-                            if (outputs[i] !== "") {
-                                result += args[i - 1] + outputs[i];
-                            }
-                        }
-                        return result;
-                    });
+                        return i === carrier ? courtReplacement : '';
+                    }, entity.type);
                 } else {
                     if (!entity.isManual && isExcluded(words[0])) {
                         return;
                     }
-                    const singleWordPattern = new RegExp(`\\b${escapeRegex(words[0])}\\b`, 'gi');
-                    anonymized = anonymized.replace(singleWordPattern, courtReplacement);
+                    replaceWhole(words, courtReplacement, entity.type);
                 }
 
                 return;
@@ -295,28 +317,14 @@ class AnonymizerService {
 
             if (words.length > 1) {
                 // Multi-word entity: replace full match with sequence of placeholders
-                // Using capturing groups to preserve original separators (e.g., commas, hyphens)
-                const fullJoined = words.map(w => escapeRegex(w)).join('([\\s,;-]+)');
-                const fullPattern = new RegExp(`\\b${fullJoined}\\b`, 'gi');
-
-                anonymized = anonymized.replace(fullPattern, (match, ...args) => {
-                    let result = '';
-                    for (let i = 0; i < words.length; i++) {
-                        const w = words[i];
-                        // Manual entities bypass the exclusion list
-                        if (!entity.isManual && isExcluded(w)) {
-                            result += testPreviewMode ? `[[excl:${w}]]` : w;
-                        } else {
-                            result += `[${entity.id}_${entity.type}_${letters[i] || String(i + 1)}]`;
-                        }
-
-                        // Add the captured separator back
-                        if (i < words.length - 1) {
-                            result += args[i]; // args[0] is first separator, args[1] is second, etc.
-                        }
+                // (separators such as commas and hyphens stay as they are)
+                replaceWords(words, i => {
+                    // Manual entities bypass the exclusion list
+                    if (!entity.isManual && isExcluded(words[i])) {
+                        return testPreviewMode ? `[[excl:${words[i]}]]` : null;
                     }
-                    return result;
-                });
+                    return `[${entity.id}_${entity.type}_${letters[i] || String(i + 1)}]`;
+                }, entity.type);
             } else if (words.length === 1) {
                 // Single word entity: Check exclusion and min length before replacing
                 // Manual entities bypass these checks
@@ -327,13 +335,15 @@ class AnonymizerService {
                     }
                 }
 
-                const singleWordPattern = new RegExp(`\\b${escapeRegex(words[0])}\\b`, 'gi');
-                anonymized = anonymized.replace(singleWordPattern, `[${entity.id}_${entity.type}]`);
+                replaceWhole(words, `[${entity.id}_${entity.type}]`, entity.type);
             }
 
             // Replace remaining individual words (only if anonymizePartialWords is true)
             if (anonymizePartialWords) {
                 words.forEach((w, idx) => {
+                    // Abkürzungen und Satzzeichen («Dr.», «M.», «&») kommen auch ohne Bezug vor
+                    if (!WORD_AT_BOTH_ENDS.test(w)) return;
+
                     // Manual entities bypass these checks
                     if (!entity.isManual) {
                         // Check min length for partial words
@@ -347,13 +357,12 @@ class AnonymizerService {
                         }
                     }
                     const suffix = letters[idx] || String(idx + 1);
-                    const wordPattern = new RegExp(`\\b${escapeRegex(w)}\\b`, 'gi');
-                    anonymized = anonymized.replace(wordPattern, `[${entity.id}_${entity.type}_${suffix}]`);
+                    replaceWhole([w], `[${entity.id}_${entity.type}_${suffix}]`, entity.type);
                 });
             }
         });
 
-        return anonymized;
+        return { text: tracked.text, edits: tracked.edits, replaced };
     }
 }
 
