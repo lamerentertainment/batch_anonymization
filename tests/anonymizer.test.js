@@ -48,4 +48,21 @@ describe('Ersetzung im Text', () => {
         expect(anonymizer.anonymizeText('Hans Meier kam. Meier ging.', [person('Hans Meier')], { customPlaceholders }))
             .toBe('Hans Muster kam. Hans Muster ging.');
     });
+
+    describe('Gross- und Kleinschreibung der Negativliste', () => {
+        const text = 'Der Beschuldigte Meier kam. Dann ging der Beschuldigte Meier.';
+        const entity = [person('der Beschuldigte Meier')];
+        const exclusionList = ['der', 'beschuldigte'];
+
+        it.each([
+            ['gerichtsüblich', { courtStyle: true }],
+            ['Standard', {}],
+            ['eigener Platzhalter', { customPlaceholders: { 'der Beschuldigte Meier': 'X' } }]
+        ])('bleibt wie im Original (%s), auch in der Vorschau', (_, options) => {
+            const output = anonymizer.anonymizeText(text, entity, { exclusionList, ...options });
+            expect(output).toMatch(/^Der Beschuldigte \S+ kam\. Dann ging der Beschuldigte \S+\.$/);
+            const preview = anonymizer.anonymizeText(text, entity, { exclusionList, ...options, testPreviewMode: true });
+            expect(preview.replace(/\[\[excl:([^\]]+)\]\]/g, '$1')).toMatch(/^Der Beschuldigte \S+ kam\. Dann ging der Beschuldigte \S+\.$/);
+        });
+    });
 });

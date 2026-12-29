@@ -198,7 +198,7 @@ class AnonymizerService {
         };
 
         /**
-         * Ersetzt jedes Vorkommen der Wortfolge Wort für Wort. replaceWord(i) liefert den Ersatz,
+         * Ersetzt jedes Vorkommen der Wortfolge Wort für Wort. replaceWord(i, Wort wie im Text) liefert den Ersatz,
          * null (Wort bleibt stehen) oder '' (Wort und Trennzeichen davor fallen weg).
          */
         const replaceWords = (words, replaceWord, type) => {
@@ -210,7 +210,7 @@ class AnonymizerService {
                     const separator = i > 0 ? match[2 * i].length : 0;
                     const from = pos + separator;
                     const to = from + match[2 * i + 1].length;
-                    const replacement = replaceWord(i);
+                    const replacement = replaceWord(i, match[2 * i + 1]);
                     if (replacement !== null) {
                         pieces.push({ from: replacement === '' ? pos : from, to, text: replacement });
                     }
@@ -237,8 +237,8 @@ class AnonymizerService {
                 return;
             }
             const carrier = words.findIndex(w => !keep(w));
-            replaceWords(words, i => {
-                if (keep(words[i])) return testPreviewMode ? `[[excl:${words[i]}]]` : null;
+            replaceWords(words, (i, found) => {
+                if (keep(words[i])) return testPreviewMode ? `[[excl:${found}]]` : null;
                 return i === carrier ? replacement : '';
             }, entity.type);
         };
@@ -323,10 +323,10 @@ class AnonymizerService {
             if (words.length > 1) {
                 // Multi-word entity: replace full match with sequence of placeholders
                 // (separators such as commas and hyphens stay as they are)
-                replaceWords(words, i => {
+                replaceWords(words, (i, found) => {
                     // Manual entities bypass the exclusion list
                     if (!entity.isManual && isExcluded(words[i])) {
-                        return testPreviewMode ? `[[excl:${words[i]}]]` : null;
+                        return testPreviewMode ? `[[excl:${found}]]` : null;
                     }
                     return `[${entity.id}_${entity.type}_${letters[i] || String(i + 1)}]`;
                 }, entity.type);
