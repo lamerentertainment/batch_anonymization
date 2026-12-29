@@ -47,14 +47,14 @@ const INVISIBLE = /[\u00AD\u200B-\u200D\u2060\uFEFF]/;
 
 // ---------------------------------------------------------------- XML
 
-const all = (root, name) => Array.from(root.getElementsByTagNameNS('*', name));
-const elements = node => Array.from(node.childNodes).filter(n => n.nodeType === 1);
-const child = (node, name) => elements(node).find(n => n.localName === name);
-const remove = node => node.parentNode?.removeChild(node);
-const isWord = node => /wordprocessingml/.test(node.namespaceURI ?? '');
-const attribute = (node, name) => Array.from(node.attributes).find(a => a.localName === name);
+export const all = (root, name) => Array.from(root.getElementsByTagNameNS('*', name));
+export const elements = node => Array.from(node.childNodes).filter(n => n.nodeType === 1);
+export const child = (node, name) => elements(node).find(n => n.localName === name);
+export const remove = node => node.parentNode?.removeChild(node);
+export const isWord = node => /wordprocessingml/.test(node.namespaceURI ?? '');
+export const attribute = (node, name) => Array.from(node.attributes).find(a => a.localName === name);
 
-function unwrap(node) {
+export function unwrap(node) {
     while (node.firstChild) node.parentNode.insertBefore(node.firstChild, node);
     remove(node);
 }
@@ -81,7 +81,7 @@ async function readXml(zip, path) {
 // ---------------------------------------------------------------- Paket
 
 /** Wohin eine Beziehung zeigt: «word/_rels/document.xml.rels» + «../x.xml» → «x.xml» */
-function resolveTarget(relsPath, target) {
+export function resolveTarget(relsPath, target) {
     if (target.startsWith('/')) return target.slice(1);
     const parts = relsPath.replace(/_rels\/[^/]*$/, '').split('/').filter(Boolean);
     for (const part of target.split('/')) {
@@ -94,7 +94,7 @@ function resolveTarget(relsPath, target) {
 // Lieber gar keine Ausgabe als eine, in der ein Teil mit Text übersehen wurde
 const hasMainDocument = xml => [...xml].some(([path, doc]) => path.startsWith('word/') && doc.documentElement.localName === 'document');
 
-const relsPathOf = path => path.replace(/([^/]*)$/, '_rels/$1.rels');
+export const relsPathOf = path => path.replace(/([^/]*)$/, '_rels/$1.rels');
 
 /** Wirft bei alten .doc-Dateien und bei passwortgeschützten .docx (beides OLE statt ZIP). */
 export function assertReadableWord(data) {
@@ -104,7 +104,7 @@ export function assertReadableWord(data) {
     }
 }
 
-async function openPackage(data) {
+export async function openPackage(data) {
     assertReadableWord(data);
     let zip;
     try {
@@ -120,6 +120,11 @@ async function openPackage(data) {
     }
     if (!hasMainDocument(xml)) throw new Error('Die Datei ist keine gültige Word-Datei (.docx).');
     return { zip, xml };
+}
+
+export function savePackage({ zip, xml }) {
+    for (const [path, doc] of xml) zip.file(path, serializeXml(doc), NO_FOLDERS);
+    return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', mimeType: DOCX_MIME });
 }
 
 function dropParts({ zip, xml }) {
@@ -216,7 +221,7 @@ function removeHiddenData(root) {
 const fieldType = instruction => instruction.trim().match(/^(=|[^\s\\"]+)/)?.[1].toUpperCase() ?? '';
 
 /** Wandelt Felder, für die shouldFreeze(Typ, Anweisung) gilt, in ihren zuletzt gezeigten Text um. */
-function freezeFields(root, shouldFreeze) {
+export function freezeFields(root, shouldFreeze) {
     for (const field of all(root, 'fldSimple').filter(isWord)) {
         const instruction = attribute(field, 'instr')?.value ?? '';
         if (shouldFreeze(fieldType(instruction), instruction)) {
@@ -255,7 +260,7 @@ function freezeFields(root, shouldFreeze) {
     for (const node of new Set(frozen.flatMap(field => field.nodes))) remove(node);
 }
 
-function cleanPackage(pkg) {
+export function cleanPackage(pkg) {
     dropParts(pkg);
     clearProperties(pkg);
     for (const [path, doc] of pkg.xml) {
@@ -526,8 +531,7 @@ export async function anonymizeWord(data, entities, options = {}) {
     }
     removeLinks(pkg, createLinkCheck(replaced));
 
-    for (const [path, doc] of pkg.xml) pkg.zip.file(path, serializeXml(doc), NO_FOLDERS);
-    const output = await pkg.zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', mimeType: DOCX_MIME });
+    const output = await savePackage(pkg);
 
     const warnings = contentWarnings(pkg);
     const leftovers = await findLeftovers(output, replaced);

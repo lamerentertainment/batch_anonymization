@@ -598,6 +598,28 @@
                     </span>
                 </div>
 
+                <!-- Teile einer Word-Datei wählen -->
+                <button
+                    v-if="wordSource"
+                    @click="showWordSelection = true"
+                    class="btn btn-sm btn-outline gap-1 shrink-0"
+                    :disabled="testPreviewLoading"
+                    title="Wählen, welche Teile der Word-Datei anonymisiert werden. Eine neue Auswahl verwirft die bisherigen Korrekturen."
+                >
+                    {{ wordSource.chosen.length > 0 ? `Teile: ${wordSource.chosen.length} von ${wordSource.sections.length}` : 'Teile wählen' }}
+                </button>
+                <WordSelection
+                    v-if="wordSource && showWordSelection"
+                    :file-name="wordSource.file.name"
+                    :sections="wordSource.sections"
+                    :initial="wordSource.chosen"
+                    :busy="wordSelectionBusy"
+                    :error="wordSelectionError"
+                    @apply="applyWordSelection"
+                    @whole="useWholeWordFile"
+                    @close="closeWordSelection"
+                />
+
                 <!-- Paste from Clipboard -->
                 <button @click="pasteClipboardToSingle" class="btn btn-sm btn-outline gap-1 shrink-0">
                     Text aus der Zwischenablage einfügen
@@ -1862,6 +1884,8 @@ import { readFileBytes, releaseFileBytes } from '../utils/fileBytes.js';
 import { anonymizeWord, DOCX_MIME, extractWordText } from '../utils/wordDocument.js';
 import anonymizerService, { AVAILABLE_LABELS, DEFAULT_SELECTED_LABELS, getCanonicalName } from '../utils/anonymizer.js';
 import { isLikelySameEntity } from '../utils/entityMatching.js';
+import { cropWordDocument, readWordSections } from '../utils/wordSections.js';
+import WordSelection from './WordSelection.vue';
 import iframeAnonymizer from '../utils/iframeAnonymizer.js';
 import { formatBytes, getStatus, models as catalogModels, modelSize } from '../models/modelStore.js';
 
@@ -1871,6 +1895,7 @@ export default {
     name: 'BatchAnonymizer',
     emits: ['navigate'],
     components: {
+        WordSelection,
         FolderIcon,
         FolderOpenIcon,
         DocumentIcon,
@@ -1940,6 +1965,12 @@ export default {
             showTestModal: false,
             testPreviewFile: null,
             singleFileRawText: null,
+            // Word-Datei mit mehreren Abschnitten: { file, sections, chosen }; testPreviewFile ist bei einer
+            // Auswahl die gekürzte Datei
+            wordSource: null,
+            showWordSelection: false,
+            wordSelectionBusy: false,
+            wordSelectionError: null,
             testPreviewLoading: false,
             testPreviewResult: null,
             testPreviewError: null,
@@ -3713,7 +3744,8 @@ export default {
             }
         },
 
-        setSingleFile(file) {
+        /** wordSource: gesetzt, wenn file aus einer Auswahl stammt; sonst wird die Auswahl angeboten */
+        setSingleFile(file, wordSource = null) {
             const validation = validateFile(file);
             if (!validation.valid) {
                 console.warn(`Ungültige Datei: ${validation.error}`);
@@ -3733,12 +3765,59 @@ export default {
             this.hoverTooltip.isPinned = false;
             this.selectionMenu.visible = false;
             this.testPreviewFile = file;
+            this.wordSource = wordSource;
+            this.closeWordSelection();
+            if (!wordSource && isWordFilename(file.name)) this.offerWordSelection(file);
             // Load raw text for preview
             processFile(file, { convertWordToMarkdown: false }).then(result => {
                 if (result.success && this.testPreviewFile === file) {
                     this.singleFileRawText = result.text;
                 }
             });
+        },
+
+        async offerWordSelection(file) {
+            let sections;
+            try {
+                sections = await readWordSections(await readFileBytes(file));
+            } catch (error) {
+                // Ohne Auswahl weiter; ist die Datei unlesbar, meldet es das Anonymisieren
+                console.warn('Abschnitte konnten nicht gelesen werden:', error);
+                return;
+            }
+            if (this.testPreviewFile !== file || sections.length < 2) return;
+            this.wordSource = { file: markRaw(file), sections, chosen: [] };
+            // Wer schon anonymisiert, will das ganze Dokument; der Knopf «Teile wählen» bleibt
+            this.showWordSelection = !this.testPreviewLoading && !this.testPreviewResult;
+        },
+        async applyWordSelection(chosen) {
+            const source = this.wordSource;
+            if (chosen.length === source.sections.length) {
+                this.useWholeWordFile();
+                return;
+            }
+            this.wordSelectionBusy = true;
+            this.wordSelectionError = null;
+            try {
+                const data = await cropWordDocument(await readFileBytes(source.file), chosen.map(i => source.sections[i]));
+                if (this.wordSource !== source) return;
+                const file = new File([data], source.file.name.replace(/\.doc$/i, '.docx'), { type: DOCX_MIME });
+                this.setSingleFile(file, { ...source, chosen });
+            } catch (error) {
+                console.error('Auswahl fehlgeschlagen:', error);
+                this.wordSelectionError = `Die Auswahl konnte nicht übernommen werden: ${error.message}`;
+            } finally {
+                this.wordSelectionBusy = false;
+            }
+        },
+        useWholeWordFile() {
+            const { file, chosen } = this.wordSource;
+            if (chosen.length === 0) this.closeWordSelection();
+            else this.setSingleFile(file, { ...this.wordSource, chosen: [] });
+        },
+        closeWordSelection() {
+            this.showWordSelection = false;
+            this.wordSelectionError = null;
         },
 
         incompleteMessage({ chunk, total }) {
