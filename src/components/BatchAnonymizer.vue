@@ -1858,6 +1858,7 @@ import {
 import { markRaw } from 'vue';
 import JSZip from 'jszip';
 import { processFile, validateFile, getFileNameWithoutExtension, isWordFilename, SUPPORTED_EXTENSIONS } from '../utils/fileProcessor.js';
+import { readFileBytes, releaseFileBytes } from '../utils/fileBytes.js';
 import { anonymizeWord, DOCX_MIME, extractWordText } from '../utils/wordDocument.js';
 import anonymizerService, { AVAILABLE_LABELS, DEFAULT_SELECTED_LABELS, getCanonicalName } from '../utils/anonymizer.js';
 import { isLikelySameEntity } from '../utils/entityMatching.js';
@@ -2900,7 +2901,7 @@ export default {
                 const wordOutput = isWordFilename(file.name) && !truncateLimit
                     && (this.viewMode === 'single' || this.wordOutputFormat === 'docx');
                 const detectionText = wordOutput
-                    ? await extractWordText(await file.arrayBuffer())
+                    ? await extractWordText(await readFileBytes(file))
                     : processingText;
                 try {
                     entities = await iframeAnonymizer.detectEntities(
@@ -3063,7 +3064,7 @@ export default {
                     
                     const warnings = result.incomplete ? [this.incompleteMessage(result.incomplete)] : [];
                     if (outputFile.outputName.endsWith('.docx')) {
-                        const word = await anonymizeWord(await outputFile.inputFile.arrayBuffer(),
+                        const word = await anonymizeWord(await readFileBytes(outputFile.inputFile),
                             result.sessionFilteredEntities, result.anonymizerOptions);
                         outputFile.wordData = markRaw(word.data);
                         warnings.push(...word.warnings);
@@ -3077,6 +3078,9 @@ export default {
                     outputFile.status = 'error';
                     outputFile.error = error.message;
                 }
+
+                // Grosse Dateien nicht behalten, sonst füllt ein Stapel den Arbeitsspeicher
+                if (outputFile.inputFile.size > 10 * 1024 * 1024) releaseFileBytes(outputFile.inputFile);
 
                 this.processedCount++;
             }
@@ -3117,7 +3121,7 @@ export default {
             this.wordExportRunning = true;
             this.wordExportMessages = [];
             try {
-                const word = await anonymizeWord(await file.arrayBuffer(), result.wordEntities, result.anonymizerOptions);
+                const word = await anonymizeWord(await readFileBytes(file), result.wordEntities, result.anonymizerOptions);
                 if (this.testPreviewFile !== file) return;
                 const fileName = this.anonymizeFilenames
                     ? `anon-text-${Math.floor(10000000 + Math.random() * 90000000)}.docx`

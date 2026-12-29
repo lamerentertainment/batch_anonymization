@@ -7,6 +7,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import mammoth from 'mammoth';
 import TurndownService from 'turndown';
 import { assertReadableWord } from './wordDocument.js';
+import { readFileBytes } from './fileBytes.js';
 
 // PDF.js-Worker von der eigenen Website (scripts/copy-vendor.js), nie von einem CDN.
 // Die Versionsnummer im Pfad verhindert, dass ein gespeicherter Worker zu einer anderen
@@ -66,7 +67,7 @@ export function validateFile(file) {
  * @returns {Promise<string>}
  */
 async function extractTextFromTxt(file) {
-    const arrayBuffer = await file.arrayBuffer();
+    const arrayBuffer = await readFileBytes(file);
     try {
         // Try UTF-8 first with fatal: true to catch encoding errors (like Latin-1 umlauts)
         const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
@@ -85,7 +86,7 @@ async function extractTextFromTxt(file) {
  * @returns {Promise<string>}
  */
 async function extractTextFromPdf(file) {
-    const arrayBuffer = await file.arrayBuffer();
+    const arrayBuffer = await readFileBytes(file);
     const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
     let fullText = '';
 
@@ -105,7 +106,7 @@ async function extractTextFromPdf(file) {
  * @returns {Promise<string>}
  */
 async function extractTextFromDocx(file, options = {}) {
-    const arrayBuffer = await file.arrayBuffer();
+    const arrayBuffer = await readFileBytes(file);
     assertReadableWord(arrayBuffer);
 
     if (options.convertWordToMarkdown) {
