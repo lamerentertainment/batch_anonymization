@@ -1096,13 +1096,9 @@
                                 @change="mergeEntity($event.target.value, hoverTooltip.entityName); $event.target.value = ''"
                             >
                                 <option value="" disabled selected>Entität auswählen...</option>
-                                <option
-                                    v-for="target in getMergeSuggestions(hoverTooltip.entityName, hoverTooltip.entityType)"
-                                    :key="target.name"
-                                    :value="target.name"
-                                >
-                                    {{ target.isRecommended ? '★ ' : '' }}{{ target.name }}{{ target.isRecommended ? ' (empfohlen)' : '' }}
-                                </option>
+                                <optgroup v-for="group in getMergeSuggestions(hoverTooltip.entityName, hoverTooltip.entityType)" :key="group.label" :label="group.label">
+                                    <option v-for="name in group.names" :key="name" :value="name">{{ name }}</option>
+                                </optgroup>
                             </select>
                         </div>
                         <div v-if="courtStyle && (hoverTooltip.entityType === 'person' || hoverTooltip.entityType === 'organization')" class="border-t border-base-content/20 my-1"></div>
@@ -1556,13 +1552,9 @@
                                         @change="mergeEntity($event.target.value, hoverTooltip.entityName); $event.target.value = ''"
                                     >
                                         <option value="" disabled selected>Entität auswählen...</option>
-                                        <option 
-                                            v-for="target in getMergeSuggestions(hoverTooltip.entityName, hoverTooltip.entityType)" 
-                                            :key="target.name" 
-                                            :value="target.name"
-                                        >
-                                            {{ target.isRecommended ? '★ ' : '' }}{{ target.name }}{{ target.isRecommended ? ' (empfohlen)' : '' }}
-                                        </option>
+                                        <optgroup v-for="group in getMergeSuggestions(hoverTooltip.entityName, hoverTooltip.entityType)" :key="group.label" :label="group.label">
+                                            <option v-for="name in group.names" :key="name" :value="name">{{ name }}</option>
+                                        </optgroup>
                                     </select>
                                 </div>
                                 <div v-if="courtStyle && (hoverTooltip.entityType === 'person' || hoverTooltip.entityType === 'organization')" class="border-t border-base-content/20 my-1"></div>
@@ -1867,7 +1859,8 @@ import { markRaw } from 'vue';
 import JSZip from 'jszip';
 import { processFile, validateFile, getFileNameWithoutExtension, isWordFilename, SUPPORTED_EXTENSIONS } from '../utils/fileProcessor.js';
 import { anonymizeWord, DOCX_MIME, extractWordText } from '../utils/wordDocument.js';
-import anonymizerService, { AVAILABLE_LABELS, DEFAULT_SELECTED_LABELS } from '../utils/anonymizer.js';
+import anonymizerService, { AVAILABLE_LABELS, DEFAULT_SELECTED_LABELS, getCanonicalName } from '../utils/anonymizer.js';
+import { isLikelySameEntity } from '../utils/entityMatching.js';
 import iframeAnonymizer from '../utils/iframeAnonymizer.js';
 import { formatBytes, getStatus, models as catalogModels, modelSize } from '../models/modelStore.js';
 
@@ -2051,6 +2044,14 @@ export default {
                 });
             });
             
+            // Platzhalter hineingelegter Entitäten sind frei geworden, bleiben aber wählbar
+            this.sortedEntities.forEach(entity => {
+                const value = this.getOwnPlaceholder(entity);
+                if (phMap.has(value)) return;
+                phMap.set(value, []);
+                suggestions.push({ value, label: `${value} > [frei]` });
+            });
+
             return suggestions.sort((a, b) => a.value.localeCompare(b.value));
         },
         tooltipStyle() {
@@ -2158,7 +2159,7 @@ export default {
 
             // Regex for placeholders: [id_type] or [id_type_suffix] or [id_type_court_REPLACEMENT] or [id_type_custom_REPLACEMENT]
             // Updated to capture court style replacement, custom replacements and regular suffixes
-            const placeholderRegex = /\[(\d+)_([a-z_\s]+?)(?:_(court_.+?)|_(custom_.+?)|_([a-z0-9]+))?\]/gi;
+            const placeholderRegex = /\[(\d+)_([a-z_\s]+?)(?:_(court_.+?)|_(custom_(?:\[[^\]]*\]|.+?))|_([a-z0-9]+))?\]/gi;
 
             text = text.replace(placeholderRegex, (match, id, type, courtReplacementRaw, customReplacementRaw, suffix) => {
                 const normalizedType = type.toLowerCase().trim();
@@ -2525,18 +2526,26 @@ export default {
                 this.testAnonymization(this.testPreviewFile, this.isFullTest);
             }
         },
+        // Platzhalter der Entität ohne Zusammenlegen (gilt wieder, sobald es aufgehoben wird)
+        getOwnPlaceholder(entity) {
+            return this.customPlaceholders[entity.name]
+                || this.getDefaultPlaceholder(entity, entity.ownCourtId);
+        },
         getActualPlaceholder(entity) {
             const canonicalName = this.getCanonicalNameForUI(entity.name);
             if (this.customPlaceholders[canonicalName]) {
                 return this.customPlaceholders[canonicalName];
             }
+            return this.getDefaultPlaceholder(entity, entity.courtId);
+        },
+        getDefaultPlaceholder(entity, courtLetter) {
             if (!this.courtStyle) {
                 return `[${entity.id}_${entity.type.toLowerCase()}]`;
             }
             
             const type = entity.type ? entity.type.toLowerCase() : '';
             if (type === 'person' || type === 'organization' || type === 'organisation') {
-                const courtId = entity.courtId || '________';
+                const courtId = courtLetter || '________';
                 let suffixStr = '';
                 if ((type === 'organization' || type === 'organisation') && entity.name) {
                     const words = entity.name.split(/[\s,;-]+/).filter(w => w && w.trim().length > 0);
@@ -2612,21 +2621,17 @@ export default {
                 
                 // If the new value is already used by ANOTHER entity, swap them
                 if (newValue !== oldValue) {
-                    let swapTargetCanonical = null;
-                    for (const otherEntity of this.sortedEntities) {
-                        const otherCanonical = this.getCanonicalNameForUI(otherEntity.name);
-                        if (otherCanonical === canonicalNameSelf) continue;
-                        
-                        // Check what the 'other' entity's current placeholder is
-                        if (this.getActualPlaceholder(otherEntity) === newValue) {
-                            swapTargetCanonical = otherCanonical;
-                            break;
-                        }
-                    }
-                    
-                    if (swapTargetCanonical) {
-                        // Perform the swap
-                        this.customPlaceholders[swapTargetCanonical] = oldValue;
+                    // Auch der frei gewordene Platzhalter einer hineingelegten Entität wird getauscht,
+                    // sonst trügen nach dem Aufheben zwei Entitäten denselben
+                    const others = this.testPreviewResult.entities.filter(e => e.name !== canonicalNameSelf);
+                    const visible = others.find(e => this.getCanonicalNameForUI(e.name) !== canonicalNameSelf
+                        && this.getActualPlaceholder(e) === newValue);
+                    const swapTarget = visible
+                        ? this.getCanonicalNameForUI(visible.name)
+                        : others.find(e => this.getOwnPlaceholder(e) === newValue)?.name;
+
+                    if (swapTarget) {
+                        this.customPlaceholders[swapTarget] = oldValue;
                     }
                 }
                 
@@ -2930,6 +2935,9 @@ export default {
                     });
                 }
             });
+
+            // Buchstaben vor dem Filtern vergeben, damit sie beim Ausschliessen einer Entität nicht nachrücken
+            if (this.courtStyle) anonymizerService.assignCourtIds(entities, this.courtEntityMappings);
 
             // Filter out entities removed in this session
             // Use case-insensitive and trimmed comparison
@@ -3303,95 +3311,32 @@ export default {
             this.hoverTooltip.isPinned = false;
         },
 
+        // Entitäten derselben Kategorie: zuerst jene, die wahrscheinlich dasselbe bezeichnen
         getMergeSuggestions(entityName, entityType) {
             if (!this.testPreviewResult || !this.testPreviewResult.entities || !entityName || !entityType) return [];
-            
-            const words = entityName.toLowerCase().split(/[\s,;-]+/).filter(w => w.length > 0);
-            const nameLower = entityName.toLowerCase();
+
             const nameCanonical = this.getCanonicalNameForUI(entityName);
-            const exclusionList = this.parseExclusionList().map(excl => excl.toLowerCase());
-            
-            let targets = new Set();
-            this.testPreviewResult.entities.forEach(e => {
-                const targetName = e.name;
-                const targetType = e.type ? e.type.toLowerCase() : '';
-                
-                // Only suggest entities of the same type and not already grouped with the current entity
-                if (targetType === entityType.toLowerCase()) {
-                    const targetCanonical = this.getCanonicalNameForUI(targetName);
-                    // Prevent circular mapping and don't list entities already merged together
-                    if (nameCanonical !== targetCanonical) {
-                        // Check if the entity is fully in the negative list (and not manual)
-                        const targetWords = targetName.split(/[\s,;-]+/).filter(w => w.length > 0);
-                        const isFullyExcluded = e.type !== 'manual' && targetWords.length > 0 && targetWords.every(w => exclusionList.includes(w.toLowerCase()));
-                        
-                        if (!isFullyExcluded) {
-                            targets.add(targetName);
-                        }
-                    }
-                }
-            });
+            const exclusionList = this.parseExclusionList();
+            const names = new Set(this.testPreviewResult.entities
+                .filter(e => e.type?.toLowerCase() === entityType.toLowerCase())
+                // Bereits zusammengelegte nicht nochmals anbieten (verhindert auch Kreise)
+                .filter(e => this.getCanonicalNameForUI(e.name) !== nameCanonical)
+                .filter(e => e.isManual || !this.isAllComponentsInBlocklist(e, exclusionList))
+                .map(e => e.name));
 
-            // Helper to check for common substring of length >= 3
-            const hasCommonSubstring = (str1, str2, minLength = 3) => {
-                if (!str1 || !str2 || str1.length < minLength || str2.length < minLength) return false;
-                for (let i = 0; i <= str1.length - minLength; i++) {
-                    const sub = str1.substring(i, i + minLength);
-                    if (str2.includes(sub)) return true;
-                }
-                return false;
-            };
-            
-            return Array.from(targets).sort((a, b) => {
-                const aLower = a.toLowerCase();
-                const bLower = b.toLowerCase();
-                
-                // 1. Exact Substring match
-                const aContains = aLower.includes(nameLower) || nameLower.includes(aLower);
-                const bContains = bLower.includes(nameLower) || nameLower.includes(bLower);
-                
-                if (aContains && !bContains) return -1;
-                if (!aContains && bContains) return 1;
-                
-                // 2. >= 3 consecutive characters match
-                const aHasCommon = hasCommonSubstring(nameLower, aLower, 3);
-                const bHasCommon = hasCommonSubstring(nameLower, bLower, 3);
-
-                if (aHasCommon && !bHasCommon) return -1;
-                if (!aHasCommon && bHasCommon) return 1;
-                
-                // 3. Word overlap
-                const aWords = aLower.split(/[\s,;-]+/).filter(w => w.length > 0);
-                const aShared = words.filter(w => aWords.includes(w)).length;
-                
-                const bWords = bLower.split(/[\s,;-]+/).filter(w => w.length > 0);
-                const bShared = words.filter(w => bWords.includes(w)).length;
-                
-                if (aShared !== bShared) return bShared - aShared;
-                
-                // 4. Alphabetical fallback
-                return a.localeCompare(b);
-            }).map(name => {
-                const lower = name.toLowerCase();
-                const isExact = lower.includes(nameLower) || nameLower.includes(lower);
-                const isSimilar = hasCommonSubstring(nameLower, lower, 3);
-                return {
-                    name: name,
-                    isRecommended: isExact || isSimilar
-                };
-            });
+            const sorted = [...names].sort((a, b) => a.localeCompare(b));
+            const matches = sorted.filter(name => isLikelySameEntity(entityName, name, exclusionList));
+            const others = sorted.filter(name => !matches.includes(name));
+            return [
+                { label: 'Passend', names: matches },
+                { label: 'Weitere derselben Kategorie', names: others }
+            ].filter(group => group.names.length > 0);
         },
         getMappedToThis(targetName) {
             return Object.keys(this.courtEntityMappings).filter(source => this.courtEntityMappings[source] === targetName);
         },
         getCanonicalNameForUI(name) {
-            let current = name;
-            let visited = new Set();
-            while (this.courtEntityMappings[current] && !visited.has(current)) {
-                visited.add(current);
-                current = this.courtEntityMappings[current];
-            }
-            return current;
+            return getCanonicalName(name, this.courtEntityMappings);
         },
         mergeEntity(source, target) {
             if (!source || !target) return;
@@ -3780,6 +3725,7 @@ export default {
             this.manualEntities = [];
             this.sessionRemovedEntities = [];
             this.courtEntityMappings = {};
+            this.customPlaceholders = {};
             this.hoverTooltip.isPinned = false;
             this.selectionMenu.visible = false;
             this.testPreviewFile = file;

@@ -42,4 +42,10 @@ describe('Ersetzung im Text', () => {
         expect(rebuilt + text.slice(pos)).toBe(result);
         expect(result).toBe('Kanton B.________: A.________, Bern');
     });
+
+    it('ersetzt mit eigenem Platzhalter auch den alleinstehenden Nachnamen', () => {
+        const customPlaceholders = { 'Hans Meier': 'Hans Muster' };
+        expect(anonymizer.anonymizeText('Hans Meier kam. Meier ging.', [person('Hans Meier')], { customPlaceholders }))
+            .toBe('Hans Muster kam. Hans Muster ging.');
+    });
 });

@@ -89,11 +89,63 @@ export const DEFAULT_SELECTED_LABELS = [
     "credit card number",
 ];
 
+const COURT_LETTER_TYPES = ['person', 'organization', 'organisation'];
+
+/** 0 → «A.________», 26 → «AA.________» */
+const getCourtIdentifier = (index) => {
+    let res = '';
+    for (let n = index; n >= 0; n = Math.floor(n / 26) - 1) {
+        res = String.fromCharCode(65 + (n % 26)) + res;
+    }
+    return res + '.________';
+};
+
+/** «A.________» → 1, «AA.________» → 27, ohne Buchstaben 0 */
+const getCourtIndex = (courtId) => {
+    const letters = courtId?.match(/^([A-Z]+)\./)?.[1] ?? '';
+    return [...letters].reduce((val, letter) => val * 26 + letter.charCodeAt(0) - 64, 0);
+};
+
+/** Folgt dem Zusammenlegen bis zur Zielentität. */
+export const getCanonicalName = (name, mappings) => {
+    let current = name;
+    const visited = new Set();
+    while (mappings[current] && !visited.has(current)) {
+        visited.add(current);
+        current = mappings[current];
+    }
+    return current;
+};
+
 /**
  * Ersetzt erkannte Entitäten durch Platzhalter. Die Erkennung selbst läuft im GLiNER-iframe
  * (src/worker/worker.js, aufgerufen über iframeAnonymizer.js).
  */
 class AnonymizerService {
+    /**
+     * Gibt Personen und Organisationen ihren Buchstaben («A.________»).
+     *
+     * ownCourtId gehört der Entität und hängt nicht vom Zusammenlegen ab: Sonst rückten beim
+     * Zusammenlegen die übrigen Buchstaben nach und träfen auf bereits getauschte Platzhalter.
+     * courtId ist der angezeigte Buchstabe, bei zusammengelegten Entitäten jener der Zielentität.
+     */
+    assignCourtIds(entities, courtEntityMappings = {}) {
+        const lettered = entities.filter(e => COURT_LETTER_TYPES.includes(e.type?.toLowerCase()));
+
+        let counter = Math.max(0, ...lettered.map(e => getCourtIndex(e.ownCourtId)));
+        const groupIds = new Map();
+        lettered.forEach(entity => {
+            entity.ownCourtId ??= getCourtIdentifier(counter++);
+            const canonical = getCanonicalName(entity.name, courtEntityMappings);
+            if (entity.name === canonical || !groupIds.has(canonical)) {
+                groupIds.set(canonical, entity.ownCourtId);
+            }
+        });
+        lettered.forEach(entity => {
+            entity.courtId = groupIds.get(getCanonicalName(entity.name, courtEntityMappings));
+        });
+    }
+
     /**
      * Anonymize text by replacing entities with placeholders
      * @param {string} text - Original text
@@ -174,77 +226,39 @@ class AnonymizerService {
             return normalizedExclusionList.includes(word.toLowerCase());
         };
 
-        const getCourtIdentifier = (index) => {
-            let res = '';
-            let n = index;
-            while (n >= 0) {
-                res = String.fromCharCode(65 + (n % 26)) + res;
-                n = Math.floor(n / 26) - 1;
+        /**
+         * Ein Platzhalter für die ganze Entität. Wörter der Negativliste bleiben stehen: Das erste
+         * andere Wort trägt den Platzhalter, die übrigen fallen weg.
+         */
+        const replaceKeepingExcluded = (words, replacement, entity) => {
+            const keep = (word) => !entity.isManual && isExcluded(word);
+            if (words.length === 1) {
+                if (!keep(words[0])) replaceWhole(words, replacement, entity.type);
+                return;
             }
-            return res + ".________";
+            const carrier = words.findIndex(w => !keep(w));
+            replaceWords(words, i => {
+                if (keep(words[i])) return testPreviewMode ? `[[excl:${words[i]}]]` : null;
+                return i === carrier ? replacement : '';
+            }, entity.type);
         };
 
-        const getCanonicalName = (name) => {
-            let current = name;
-            // Prevent infinite loops just in case of cyclic mappings
-            let visited = new Set();
-            while (courtEntityMappings[current] && !visited.has(current)) {
-                visited.add(current);
-                current = courtEntityMappings[current];
-            }
-            return current;
+        /** Ersetzt die einzelnen Wörter eines mehrteiligen Namens, wo sie allein vorkommen. */
+        const replacePartialWords = (words, getReplacement, entity) => {
+            words.forEach((w, idx) => {
+                // Abkürzungen und Satzzeichen («Dr.», «M.», «&») kommen auch ohne Bezug vor
+                if (!WORD_AT_BOTH_ENDS.test(w)) return;
+
+                // Manual entities bypass min length and exclusion list
+                if (!entity.isManual) {
+                    if (minCharacterThreshold > 0 && w.length < minCharacterThreshold) return;
+                    if (isExcluded(w)) return;
+                }
+                replaceWhole([w], getReplacement(idx), entity.type);
+            });
         };
 
-        if (courtStyle) {
-            let courtCounter = 0;
-            // First pass: find highest existing court counter if any entities already have courtId
-            entities.forEach(entity => {
-                if (entity.courtId) {
-                    const match = entity.courtId.match(/^([A-Z]+)\./);
-                    if (match) {
-                        const idStr = match[1];
-                        let val = 0;
-                        for (let i = 0; i < idStr.length; i++) {
-                            val = val * 26 + (idStr.charCodeAt(i) - 64);
-                        }
-                        courtCounter = Math.max(courtCounter, val);
-                    }
-                }
-            });
-
-            // Keep track of canonical name to courtId mapping
-            const canonicalCourtIds = {};
-
-            // First pass: populate canonicalCourtIds with existing courtIds from entities
-            entities.forEach(entity => {
-                if (entity.courtId) {
-                    const type = entity.type ? entity.type.toLowerCase() : '';
-                    if (type === 'person' || type === 'organization' || type === 'organisation') {
-                        const canonical = getCanonicalName(entity.name);
-                        // Track the courtId of the canonical entity, or use the first available one
-                        if (entity.name === canonical || !canonicalCourtIds[canonical]) {
-                            canonicalCourtIds[canonical] = entity.courtId;
-                        }
-                    }
-                }
-            });
-
-            // Second pass: assign court IDs ensuring mapped entities share the same ID
-            entities.forEach(entity => {
-                const type = entity.type ? entity.type.toLowerCase() : '';
-                if (type === 'person' || type === 'organization' || type === 'organisation') {
-                    const canonical = getCanonicalName(entity.name);
-
-                    if (canonicalCourtIds[canonical]) {
-                        entity.courtId = canonicalCourtIds[canonical];
-                    } else {
-                        const newId = getCourtIdentifier(courtCounter++);
-                        entity.courtId = newId;
-                        canonicalCourtIds[canonical] = newId;
-                    }
-                }
-            });
-        }
+        if (courtStyle) this.assignCourtIds(entities, courtEntityMappings);
 
         entities.forEach(entity => {
             if (!entity.name || !HAS_WORD_CHAR.test(entity.name)) return;
@@ -252,21 +266,27 @@ class AnonymizerService {
             // Split entity name into words, excluding punctuation like commas
             const words = entity.name.split(/[\s,;-]+/).filter(w => w && w.trim().length > 0);
 
-            const canonicalName = getCanonicalName(entity.name);
+            const canonicalName = getCanonicalName(entity.name, courtEntityMappings);
             let customPlaceholder = customPlaceholders[canonicalName] || null;
+
+            // Skip entire entity only if the FULL name matches an excluded term
+            // Manual entities bypass the exclusion list
+            if (!entity.isManual && isExcluded(entity.name)) {
+                return;
+            }
 
             if (customPlaceholder) {
                 if (testPreviewMode) {
                     customPlaceholder = `[${entity.id}_${entity.type}_custom_${customPlaceholder}]`;
                 }
 
-                replaceWhole(words, customPlaceholder, entity.type);
-                return;
-            }
-
-            // Skip entire entity only if the FULL name matches an excluded term
-            // Manual entities bypass the exclusion list
-            if (!entity.isManual && isExcluded(entity.name)) {
+                replaceKeepingExcluded(words, customPlaceholder, entity);
+                if (!courtStyle && anonymizePartialWords && words.length > 1) {
+                    // Kommt ein Wort im Platzhalter selbst vor, würde dieser nochmals ersetzt
+                    const placeholderWords = customPlaceholders[canonicalName].toLowerCase().split(/[^\p{L}\p{M}\p{N}_]+/u);
+                    const partial = words.filter(w => !placeholderWords.includes(w.toLowerCase()));
+                    replacePartialWords(partial, () => customPlaceholder, entity);
+                }
                 return;
             }
 
@@ -296,22 +316,7 @@ class AnonymizerService {
                     courtReplacement = `[${entity.id}_${entity.type}_court_${courtReplacement}]`;
                 }
 
-                if (words.length > 1) {
-                    // Das erste nicht ausgenommene Wort trägt den Platzhalter, die übrigen fallen weg
-                    const carrier = words.findIndex(w => entity.isManual || !isExcluded(w));
-                    replaceWords(words, i => {
-                        if (!entity.isManual && isExcluded(words[i])) {
-                            return testPreviewMode ? `[[excl:${words[i]}]]` : null;
-                        }
-                        return i === carrier ? courtReplacement : '';
-                    }, entity.type);
-                } else {
-                    if (!entity.isManual && isExcluded(words[0])) {
-                        return;
-                    }
-                    replaceWhole(words, courtReplacement, entity.type);
-                }
-
+                replaceKeepingExcluded(words, courtReplacement, entity);
                 return;
             }
 
@@ -340,25 +345,7 @@ class AnonymizerService {
 
             // Replace remaining individual words (only if anonymizePartialWords is true)
             if (anonymizePartialWords) {
-                words.forEach((w, idx) => {
-                    // Abkürzungen und Satzzeichen («Dr.», «M.», «&») kommen auch ohne Bezug vor
-                    if (!WORD_AT_BOTH_ENDS.test(w)) return;
-
-                    // Manual entities bypass these checks
-                    if (!entity.isManual) {
-                        // Check min length for partial words
-                        if (minCharacterThreshold > 0 && w.length < minCharacterThreshold) {
-                            return;
-                        }
-
-                        // Skip individual words that are in the exclusion list
-                        if (isExcluded(w)) {
-                            return;
-                        }
-                    }
-                    const suffix = letters[idx] || String(idx + 1);
-                    replaceWhole([w], `[${entity.id}_${entity.type}_${suffix}]`, entity.type);
-                });
+                replacePartialWords(words, idx => `[${entity.id}_${entity.type}_${letters[idx] || String(idx + 1)}]`, entity);
             }
         });
 
