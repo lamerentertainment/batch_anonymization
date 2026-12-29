@@ -596,6 +596,18 @@
                     <span v-if="testPreviewResult" class="ml-auto text-xs text-base-content/40 shrink-0">
                         {{ testPreviewResult.wordCount }} Wörter
                     </span>
+                    <button
+                        v-if="testPreviewFile"
+                        type="button"
+                        class="btn btn-ghost btn-xs btn-square text-error shrink-0"
+                        :class="{ 'ml-auto': !testPreviewResult }"
+                        :disabled="testPreviewLoading || wordExportRunning"
+                        title="Datei entfernen"
+                        aria-label="Datei entfernen"
+                        @click.stop="clearSingleFile"
+                    >
+                        <XMarkIcon class="w-4 h-4" />
+                    </button>
                 </div>
 
                 <!-- Teile einer Word-Datei wählen -->
@@ -3751,7 +3763,25 @@ export default {
                 console.warn(`Ungültige Datei: ${validation.error}`);
                 return;
             }
-            // Reset preview state for the new file
+            this.resetSingleFile();
+            this.testPreviewFile = file;
+            this.wordSource = wordSource;
+            if (!wordSource && isWordFilename(file.name)) this.offerWordSelection(file);
+            // Load raw text for preview
+            processFile(file, { convertWordToMarkdown: false }).then(result => {
+                if (result.success && this.testPreviewFile === file) {
+                    this.singleFileRawText = result.text;
+                }
+            });
+        },
+
+        /** Entfernt die Datei samt gelesenem Inhalt, Ergebnis und Korrekturen; das Original bleibt unberührt. */
+        clearSingleFile() {
+            for (const file of [this.testPreviewFile, this.wordSource?.file]) if (file) releaseFileBytes(file);
+            this.resetSingleFile();
+        },
+
+        resetSingleFile() {
             this.testPreviewResult = null;
             this.testPreviewError = null;
             this.singleFileRawText = null;
@@ -3763,17 +3793,11 @@ export default {
             this.courtEntityMappings = {};
             this.customPlaceholders = {};
             this.hoverTooltip.isPinned = false;
+            this.hoverTooltip.visible = false;
             this.selectionMenu.visible = false;
-            this.testPreviewFile = file;
-            this.wordSource = wordSource;
+            this.testPreviewFile = null;
+            this.wordSource = null;
             this.closeWordSelection();
-            if (!wordSource && isWordFilename(file.name)) this.offerWordSelection(file);
-            // Load raw text for preview
-            processFile(file, { convertWordToMarkdown: false }).then(result => {
-                if (result.success && this.testPreviewFile === file) {
-                    this.singleFileRawText = result.text;
-                }
-            });
         },
 
         async offerWordSelection(file) {

@@ -92,6 +92,17 @@ describe('Entitäten zusammenlegen', () => {
         expect(app.text()).toBe('A.________, Beschuldigter A.________, B.________, C.________.');
     });
 
+    it('entfernt mit der Datei auch Ergebnis und Korrekturen', async () => {
+        const app = await open({ courtStyle: true });
+        await app.merge('Hans Meier', 'Beschuldigter Meier');
+        await app.setPlaceholder('Hans Meier', 'C.________');
+        app.vm.clearSingleFile();
+        expect(app.vm).toMatchObject({
+            testPreviewFile: null, testPreviewResult: null, singleFileRawText: null, testPreviewDetectedEntities: null,
+            wordSource: null, courtEntityMappings: {}, customPlaceholders: {}
+        });
+    });
+
     it('schlägt nur Passendes vor und führt den Rest getrennt auf', async () => {
         const app = await open({ courtStyle: true });
         expect(app.vm.getMergeSuggestions('Hans Meier', 'person')).toEqual([
