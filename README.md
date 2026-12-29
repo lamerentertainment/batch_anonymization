@@ -89,6 +89,13 @@ wenn noch ein Ordner `public/models/gliner_multi_pii-v1` vorhanden ist.
 
 Neue Modellrevision festlegen: `node scripts/models/pin-gliner.mjs [revision]`.
 
+## Lizenz und Herkunft
+
+[Apache License 2.0](LICENSE). Diese App baut auf
+[iusable_anonymization](https://github.com/colin-r-carter/iusable_anonymization) von Colin Carter (Apache-2.0) auf
+und wurde seit August 2025 von Jonas Achermann stark verändert und erweitert; die Änderungen zeigt die Git-Historie.
+Die Entitätserkennung in `src/gliner/` stammt aus [GLiNER.js](https://github.com/Ingvarstep/GLiNER.js) (MIT).
+
 ## Dependencies and Licenses
 
 ### Runtime Dependencies
