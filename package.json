@@ -2,7 +2,7 @@
   "name": "batch-anon",
   "private": true,
   "license": "Apache-2.0",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "type": "module",
   "scripts": {
     "predev": "node scripts/copy-vendor.js",

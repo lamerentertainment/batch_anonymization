@@ -49,6 +49,9 @@ Nutzt modernste **GLiNER (Generalist Model for Information Extraction)** Technol
 - **Fahrzeugdaten**: Autokennzeichen, Fahrzeugmarken.
 - **Kontakt**: E-Mail-Adressen, Telefonnummern (Festnetz & Mobil).
 
+Ergänzend sucht die App nach Vor- und Nachnamen aus der Namensstatistik 2025 des Bundesamts für Statistik
+(ab 50 Personen, [`src/utils/swissNames.js`](src/utils/swissNames.js)); abschaltbar mit «Namensliste».
+
 ### 2. Anonymisierungsvarianten
 - **Gerichtsüblicher Stil**: Automatische Umwandlung in das Format `A.________` (mit konsistenter Identifikations-Zuweisung).
 - **Token-basiert**: Ersetzung durch Platzhalter wie `[1_PERSON]`, `[2_LOCATION]`, etc.

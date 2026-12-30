@@ -334,6 +334,15 @@
                                 </label>
                             </div>
                         </div>
+                        <div class="px-4 py-3 border-t border-base-300 bg-base-100">
+                            <label class="flex select-none items-center gap-2 cursor-pointer">
+                                <input type="checkbox" v-model="swissNames" @change="saveSwissNames" :disabled="!selectedLabels.includes('person')" class="checkbox checkbox-sm checkbox-primary">
+                                <span class="text-sm font-semibold">Schweizer Namensliste</span>
+                            </label>
+                            <p class="text-xs text-base-content/50 ml-6 mt-1">
+                                Sucht zusätzlich zum KI-Modell nach Vor- und Nachnamen aus der Namensstatistik des Bundes (nur bei Kategorie «Person»)
+                            </p>
+                        </div>
                     </div>
                 </div>
 
@@ -712,6 +721,14 @@
                         </div>
                     </div>
                 </div>
+                </div>
+
+                <!-- Namensliste Toggle -->
+                <div class="tooltip tooltip-bottom" data-tip="Sucht zusätzlich zum KI-Modell nach Vor- und Nachnamen aus der Namensstatistik des Bundes (nur bei Kategorie «Person»)">
+                    <label class="flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" v-model="swissNames" @change="saveSwissNames" :disabled="!selectedLabels.includes('person')" class="toggle toggle-xs toggle-primary">
+                        <span class="text-xs font-semibold text-base-content/70">Namensliste</span>
+                    </label>
                 </div>
 
                 <!-- Teilwörter Toggle -->
@@ -1895,6 +1912,7 @@ import { processFile, validateFile, getFileNameWithoutExtension, isWordFilename,
 import { readFileBytes, releaseFileBytes } from '../utils/fileBytes.js';
 import { anonymizeWord, DOCX_MIME, extractWordText } from '../utils/wordDocument.js';
 import anonymizerService, { AVAILABLE_LABELS, DEFAULT_SELECTED_LABELS, getCanonicalName } from '../utils/anonymizer.js';
+import { addSwissNames, loadNamesEnabled, saveNamesEnabled } from '../utils/swissNames.js';
 import { isLikelySameEntity } from '../utils/entityMatching.js';
 import { cropWordDocument, readWordSections } from '../utils/wordSections.js';
 import WordSelection from './WordSelection.vue';
@@ -1950,6 +1968,7 @@ export default {
             // Entity selection
             availableLabels: AVAILABLE_LABELS,
             selectedLabels: [...DEFAULT_SELECTED_LABELS],
+            swissNames: loadNamesEnabled(), // Vor- und Nachnamen aus der BFS-Namensstatistik (utils/swissNames.js)
 
             // Anonymization options
             anonymizePartialWords: true,
@@ -2510,6 +2529,9 @@ export default {
                 this.saveExclusionList();
             }
         },
+        saveSwissNames() {
+            saveNamesEnabled(this.swissNames);
+        },
         parseExclusionList() {
             if (!this.exclusionList || this.exclusionList.trim() === '') {
                 return [];
@@ -2957,6 +2979,9 @@ export default {
                 } finally {
                     this.detectProgress = null;
                 }
+                if (this.swissNames && this.selectedLabels.includes('person')) {
+                    entities = addSwissNames(detectionText, entities);
+                }
                 this.computeBackend = iframeAnonymizer.backend;
                 incomplete = iframeAnonymizer.incomplete;
             }
@@ -3231,6 +3256,7 @@ export default {
                 const useCache = this.testPreviewDetectedEntities && 
                                  this.testPreviewCachedParams.file === file &&
                                  this.testPreviewCachedParams.threshold === this.threshold &&
+                                 this.testPreviewCachedParams.swissNames === this.swissNames &&
                                  this.testPreviewCachedParams.isFullTest === full &&
                                  this.testPreviewCachedParams.wordOutputFormat === this.wordOutputFormat &&
                                  JSON.stringify(this.testPreviewCachedParams.labels) === JSON.stringify(this.selectedLabels);
@@ -3248,6 +3274,7 @@ export default {
                     this.testPreviewCachedParams = {
                         file: file,
                         threshold: this.threshold,
+                        swissNames: this.swissNames,
                         labels: [...this.selectedLabels],
                         isFullTest: full,
                         wordOutputFormat: this.wordOutputFormat

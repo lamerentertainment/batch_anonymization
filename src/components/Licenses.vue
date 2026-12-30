@@ -152,6 +152,11 @@
                                 </div>
                             </div>
 
+                            <div class="border border-base-200 rounded-lg p-4 hover:bg-base-200">
+                                <h3 class="text-lg font-medium text-base-content mb-2">Swiss name list</h3>
+                                <p class="text-sm text-base-content"><strong>Source:</strong> Bundesamt für Statistik (BFS), Namensstatistik 2025: first and last names with at least 50 bearers in Switzerland</p>
+                            </div>
+
                             <div class="border border-base-200 rounded-lg p-4 bg-info/10">
                                 <h4 class="font-medium text-base-content mb-2">Model Usage & Attribution</h4>
                                 <div class="space-y-2 text-sm text-base-content">
