@@ -2,6 +2,11 @@
   "hosting": {
     "target": "app",
     "public": "dist",
+    "predeploy": [
+      "npm ci",
+      "npm test",
+      "npm run build"
+    ],
     "ignore": [
       "firebase.json",
       "**/.*",

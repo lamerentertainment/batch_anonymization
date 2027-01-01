@@ -73,7 +73,7 @@ Ergänzend sucht die App nach Vor- und Nachnamen aus der Namensstatistik 2025 de
 ## Entwicklung
 
 ```bash
-npm install
+npm ci            # genau die Versionen aus package-lock.json
 npm run dev       # Entwicklungsserver (ohne Torwächter)
 npm test          # Torwächter-Regeln, CSP, Modellkatalog, Text aus TXT/PDF/DOCX, Ersetzung, Word-Ausgabe
 npm run test:gliner   # Erkennung gegen tests/fixtures/gliner-reference.json (braucht das Modell lokal)
@@ -92,6 +92,14 @@ wenn noch ein Ordner `public/models/gliner_multi_pii-v1` vorhanden ist.
 
 Neue Modellrevision festlegen: `node scripts/models/pin-gliner.mjs [revision]`.
 
+### Bibliotheken und Deploy
+
+`package-lock.json` legt die Versionen aller Bibliotheken samt Prüfsumme fest. Bibliotheken, die Dokumente
+oder das Modell verarbeiten, stehen zusätzlich in `package.json` mit genauer Version (geprüft in
+`tests/dependencies.test.js`). `firebase deploy` führt vorher immer `npm ci`, `npm test` und `npm run build`
+aus (`predeploy` in `firebase.json`); schlägt ein Schritt fehl, wird nichts veröffentlicht.
+Eine Bibliothek aktualisieren: `npm install --save-exact paket@version`, danach Tests und `npm run test:gliner`.
+
 ## Lizenz und Herkunft
 
 [Apache License 2.0](LICENSE). Diese App baut auf
@@ -103,12 +111,14 @@ Die Entitätserkennung in `src/gliner/` stammt aus [GLiNER.js](https://github.co
 
 ### Runtime Dependencies
 - **Vue** (^3.4.21) - MIT License - Progressive JavaScript framework
-- **onnxruntime-web** (^1.31.1) - MIT License - Modell im Browser rechnen (WebAssembly, WebGPU)
-- **@huggingface/tokenizers** (^0.2.0) - Apache-2.0 License - Tokenizer
+- **onnxruntime-web** (1.31.1) - MIT License - Modell im Browser rechnen (WebAssembly, WebGPU)
+- **@huggingface/tokenizers** (0.2.0) - Apache-2.0 License - Tokenizer
 - **GLiNER.js** (0.0.19, übernommen in `src/gliner/`) - MIT License - GLiNER-Inferenz
 - **@noble/hashes** (2.4.0) - MIT License - SHA-256 im Datenstrom
-- **pdfjs-dist** (^6.5.438) - Apache-2.0 License - PDF parsing and rendering
-- **mammoth** (^1.9.0) - BSD-2-Clause License - DOCX to HTML converter
+- **pdfjs-dist** (6.5.438) - Apache-2.0 License - PDF parsing and rendering
+- **mammoth** (1.13.0) - BSD-2-Clause License - DOCX to HTML converter
+- **jszip** (3.10.2) - MIT License (oder GPL-3.0) - Word-Dateien lesen und schreiben
+- **turndown** (7.2.5) - MIT License - HTML to Markdown
 - **@heroicons/vue** (^2.1.5) - MIT License - SVG icon library
 
 ### Development Dependencies

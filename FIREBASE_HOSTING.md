@@ -42,21 +42,14 @@ Um die Seite wieder live zu schalten, muss ein neuer Build erstellt und auf Fire
 
 ### Per Terminal (CLI)
 
-1. **Abhängigkeiten sicherstellen (falls nötig):**
-   ```bash
-   npm install
-   ```
-   Das Modell wird nicht mit der Website ausgeliefert; die Nutzer laden es im Browser direkt von Hugging Face.
+```bash
+firebase deploy --only hosting
+```
 
-2. **Produktions-Build erstellen:**
-   ```bash
-   npm run build
-   ```
-
-3. **Auf Firebase Hosting bereitstellen:**
-   ```bash
-   firebase deploy --only hosting
-   ```
+Der Befehl installiert vorher die Bibliotheken mit `npm ci` (genau die Versionen aus `package-lock.json`),
+führt die Tests aus und erstellt den Produktions-Build (`predeploy` in `firebase.json`). Schlägt ein Schritt
+fehl, wird nichts veröffentlicht. Das Modell wird nicht mit der Website ausgeliefert; die Nutzer laden es im
+Browser direkt von Hugging Face.
 
 Sobald das Deployment abgeschlossen ist, ist die Website unter der entsprechenden Firebase-URL wieder erreichbar.
 
