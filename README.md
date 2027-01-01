@@ -96,8 +96,9 @@ Neue Modellrevision festlegen: `node scripts/models/pin-gliner.mjs [revision]`.
 
 `package-lock.json` legt die Versionen aller Bibliotheken samt Prüfsumme fest. Bibliotheken, die Dokumente
 oder das Modell verarbeiten, stehen zusätzlich in `package.json` mit genauer Version (geprüft in
-`tests/dependencies.test.js`). `firebase deploy` führt vorher immer `npm ci`, `npm test` und `npm run build`
-aus (`predeploy` in `firebase.json`); schlägt ein Schritt fehl, wird nichts veröffentlicht.
+`tests/dependencies.test.js`). Veröffentlicht wird vom Zweig `main` über GitHub Actions
+([`deploy.yml`](.github/workflows/deploy.yml)), nur nach erfolgreichem `npm ci`, `npm test` und `npm run build`;
+Einzelheiten in [`FIREBASE_HOSTING.md`](FIREBASE_HOSTING.md).
 Eine Bibliothek aktualisieren: `npm install --save-exact paket@version`, danach Tests und `npm run test:gliner`.
 
 ## Lizenz und Herkunft

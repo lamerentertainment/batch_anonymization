@@ -1,0 +1,59 @@
+# Baut und veröffentlicht die App ausschliesslich aus diesem öffentlichen Repository.
+# Die Live-Version zeigt den Commit in der Fusszeile, so lässt sie sich mit dem Quellcode vergleichen.
+#
+# Veröffentlicht wird nur vom Hauptzweig und nur, wenn npm ci, Tests und Build erfolgreich waren.
+# Ziel: Firebase-Projekt pwa-pdf-einfuegen, Website einfuegen-batch-anon (target «app» in .firebaserc).
+# Nötiges Secret: FIREBASE_SERVICE_ACCOUNT (siehe FIREBASE_HOSTING.md)
+name: Test und Deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency: deploy-live
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      # predeploy ist für den Deploy von Hand. Hier wird genau der oben getestete Build veröffentlicht,
+      # und neben dem Secret läuft kein Code aus npm-Paketen der App.
+      - name: predeploy entfernen
+        run: |
+          jq 'del(.hosting.predeploy)' firebase.json > firebase.ci.json
+          mv firebase.ci.json firebase.json
+      - uses: FirebaseExtended/action-hosting-deploy@29553fc0f0df023a63adbadd02d89f8e4011932a # v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          firebaseToolsVersion: 15.16.0
+          projectId: pwa-pdf-einfuegen
+          channelId: live
+          target: app

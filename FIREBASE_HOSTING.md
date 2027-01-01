@@ -1,67 +1,64 @@
 # Firebase Hosting verwalten (batch-anon)
 
-Kurzanleitung zum Deaktivieren (Abschalten) und Reaktivieren (Anschalten/Deployen) der Firebase-Hosting-Instanz für dieses Projekt.
-
----
+Kurzanleitung zum Veröffentlichen, Abschalten und Wiederanschalten der Website.
 
 ## Projekt-Info
 
-* **Firebase Projekt-ID:** `batch-anon` (definiert in [.firebaserc](file:///Users/jonasachermann/repos/batch_anonymization/.firebaserc))
-* **Hosting-Konfiguration:** [firebase.json](file:///Users/jonasachermann/repos/batch_anonymization/firebase.json)
+* **Firebase-Projekt:** `pwa-pdf-einfuegen` (definiert in [.firebaserc](.firebaserc))
+* **Website (Site-ID):** `einfuegen-batch-anon`, https://einfuegen-batch-anon.web.app
+* **Hosting-Konfiguration:** [firebase.json](firebase.json), Target `app`
+
+Achtung: Im selben Firebase-Projekt liegen weitere Websites (z. B. `pwa-pdf-einfuegen` und
+`pwa-beleg-einfuegen`). Beim Abschalten deshalb **immer** `--site einfuegen-batch-anon` angeben,
+sonst kann es eine andere Website treffen.
 
 ---
 
-## 1. Hosting abschalten (Deaktivieren)
+## 1. Veröffentlichen
 
-### Per Terminal (CLI) – *Empfohlen*
-Im Projektverzeichnis folgenden Befehl ausführen:
+### Über GitHub Actions (Normalfall)
+
+Jeder Push auf `main` startet [deploy.yml](.github/workflows/deploy.yml): `npm ci`, Tests, Build und, nur
+wenn alles erfolgreich war, die Veröffentlichung auf `einfuegen-batch-anon`. Pull Requests werden getestet
+und gebaut, aber nicht veröffentlicht. Vorher die Version in `package.json` erhöhen.
+
+Der Workflow braucht im Repository das Secret `FIREBASE_SERVICE_ACCOUNT` mit dem vollständigen JSON-Schlüssel
+eines Dienstkontos des Projekts `pwa-pdf-einfuegen`, das auf Firebase Hosting veröffentlichen darf.
+
+### Von Hand (Ausnahme)
 
 ```bash
-firebase hosting:disable
+firebase deploy --only hosting:app
 ```
 
-* Die Sicherheitsabfrage mit **`y` / `Yes`** bestätigen.
-* Die Seite wird danach sofort unzugänglich und liefert den Standard-Hinweis ("Site Not Found").
-* Ohne Bestätigungsabfrage (z. B. für Skripte):
-  ```bash
-  firebase hosting:disable -f
-  ```
+Der Befehl führt vorher ebenfalls `npm ci`, Tests und Build aus (`predeploy` in `firebase.json`). Schlägt ein
+Schritt fehl, wird nichts veröffentlicht.
 
-### Über die Firebase Web-Konsole
-1. [Firebase Console](https://console.firebase.google.com/) öffnen.
-2. Projekt **`batch-anon`** auswählen.
-3. Im linken Menü unter **Build** auf **Hosting** navigieren.
-4. Auf das Drei-Punkte-Menü (**⋮**) bei der Domain bzw. im Dashboard klicken.
-5. **"Hosting deaktivieren"** (*Disable site*) auswählen und bestätigen.
+Das Modell wird nicht mit der Website ausgeliefert; die Nutzer laden es im Browser direkt von Hugging Face.
 
 ---
 
-## 2. Hosting wieder anschalten (Reaktivieren / Deployen)
-
-Um die Seite wieder live zu schalten, muss ein neuer Build erstellt und auf Firebase Hosting hochgeladen werden. Durch das Deployment wird die Seite automatisch wieder aktiv.
-
-### Per Terminal (CLI)
+## 2. Abschalten
 
 ```bash
-firebase deploy --only hosting
+firebase hosting:disable --site einfuegen-batch-anon
 ```
 
-Der Befehl installiert vorher die Bibliotheken mit `npm ci` (genau die Versionen aus `package-lock.json`),
-führt die Tests aus und erstellt den Produktions-Build (`predeploy` in `firebase.json`). Schlägt ein Schritt
-fehl, wird nichts veröffentlicht. Das Modell wird nicht mit der Website ausgeliefert; die Nutzer laden es im
-Browser direkt von Hugging Face.
+* In der Sicherheitsabfrage prüfen, dass `einfuegen-batch-anon` genannt wird, und erst dann bestätigen.
+* Die Seite ist danach nicht mehr erreichbar («Site Not Found»). Bereits installierte Apps laufen offline weiter.
 
-Sobald das Deployment abgeschlossen ist, ist die Website unter der entsprechenden Firebase-URL wieder erreichbar.
+Alternative: [Firebase Console](https://console.firebase.google.com/project/pwa-pdf-einfuegen/hosting) öffnen,
+die Website `einfuegen-batch-anon` auswählen und dort deaktivieren.
+
+## 3. Wieder anschalten
+
+Neu veröffentlichen (Abschnitt 1): auf GitHub unter *Actions* den letzten Lauf auf `main` erneut starten oder
+von Hand veröffentlichen.
 
 ---
 
-## Häufige Fehler & Tipps
+## Nicht bei Firebase angemeldet?
 
-* **Nicht eingeloggt bei Firebase?**
-  ```bash
-  firebase login
-  ```
-* **Falsches Projekt aktiv?**
-  ```bash
-  firebase use batch-anon
-  ```
+```bash
+firebase login
+```
